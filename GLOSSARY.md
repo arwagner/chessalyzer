@@ -27,12 +27,12 @@ _Avoid_: result, outcome, game over
 
 **Evaluation**:
 How good a position is: an integer in centipawns, from White's point of view (positive is good for White).
-A position's evaluation comes either from the position alone (static evaluation) or from searching its
-children.
+A position's evaluation comes either from the position alone (static evaluation) or from its children's
+evaluations.
 _Avoid_: score, value
 
 **Static evaluation**:
-The evaluation of a position from the position alone, without searching. Material-only for now.
+The evaluation of a position from the position alone, without looking at its children. Material-only for now.
 _Avoid_: eval, heuristic
 
 **Mate evaluation**:
@@ -48,10 +48,10 @@ The person who uses chessalyzer: composes engines, runs them on positions, and m
 exemplars.
 _Avoid_: user, builder, researcher
 
-## Engines and search
+## Engines and analyzing
 
 **Engine**:
-A chess search an editor builds by composing components, then runs on positions to study how it behaves.
+A program an editor builds by composing components, then uses to analyze positions, to study how it behaves.
 _Avoid_: bot, AI, player
 
 **Component**:
@@ -65,12 +65,12 @@ alpha-beta. Changing it gives a new engine, not a new algorithm.
 _Avoid_: preset, template
 
 **Node**:
-A position reached during a search, by one move from its parent node. In an analysis, a node records its
+A position reached while analyzing, by one move from its parent node. In an iteration, a node records its
 position, the move that led to it, its depth, its window, its evaluation and whether it was pruned.
 _Avoid_: branch, vertex
 
 **Root**:
-The node a search starts from: the position being searched.
+The node an iteration starts from: the position being analyzed.
 
 **Leaf**:
 A node given its static evaluation instead of being expanded: at depth 0, or with any game status other
@@ -81,46 +81,56 @@ A node's distance from the root in half-moves. The root is ply 0.
 _Avoid_: level, height
 
 **Depth**:
-The number of plies left to search from a node. A node at depth 0 is a leaf.
+The number of plies left to look ahead from a node. A node at depth 0 is a leaf.
 
-**Search depth**:
-The depth of the root: how far a search looks ahead. Chosen by the engine, not given to it.
+**Analysis depth**:
+The depth of the root of an analysis's deepest finished iteration: how far the engine looked
+ahead. Chosen by the engine, not given to it.
+_Avoid_: search depth
 
-**Search**:
-Running an engine on a position for a given search budget. Deterministic given its inputs, the clock among
-them: the same position, engine, budget, seed and clock readings give the same search result, analysis
-included.
+**Analyze**:
+To run an engine on a position for a given analysis budget, producing an analysis. Deterministic given its
+inputs, the clock among them: the same position, engine, budget, seed and clock readings give the same
+analysis.
+_Avoid_: search
 
 **Seed**:
-An integer a search is given so it can be replayed exactly. Engines that make random choices, such as
-random, draw them from it; others ignore it.
+An integer an engine is given when analyzing so the analysis can be replayed exactly. Engines that make
+random choices, such as random, draw them from it; others ignore it.
 _Avoid_: random state
 
-**Search budget**:
-How long an engine is given to search a position, in time. The engine decides how deep to go within it,
+**Analysis budget**:
+How long an engine is given to analyze a position, in time. The engine decides how deep to go within it,
 and must finish within it.
-_Avoid_: time limit, timeout, time control
-
-**Search result**:
-What a search returns: the chosen move (the move the engine would play at the root), the root's evaluation
-and the analysis.
-_Avoid_: best move
+_Avoid_: search budget, time limit, timeout, time control
 
 ## Analysis
 
 **Analysis**:
-Everything one search by an engine produces: every variation the search looked at, plus other
-information such as assertions about specific positions. Replayable step by step in the UI.
-_Avoid_: trace, log
+Everything an engine produces when it analyzes a position: one or more iterations, in the order the
+engine made them. Only the last can be unfinished. The analysis's chosen move and evaluation are those of
+its deepest finished iteration. Replayable step by step in the UI.
+_Avoid_: search result, trace, log
+
+**Iteration**:
+One look ahead from the root to a fixed depth, within an analysis. Engines that deepen make one iteration
+per depth, from depth 0 upwards. An iteration has its own chosen move (the move the engine would play at the
+root), root evaluation, variations and assertions.
+_Avoid_: pass, step, analysis step, round, best move
+
+**Unfinished iteration**:
+An iteration the analysis budget ran out during. It keeps the variations and assertions it reached, but has
+no chosen move and no root evaluation.
+_Avoid_: partial, aborted, incomplete iteration
 
 **Variation**:
-A line of moves in an analysis, from the root down to a node. An analysis's variations branch off one
+A line of moves in an iteration, from the root down to a node. An iteration's variations branch off one
 another where they share a starting sequence. There is not always a single best variation.
 _Avoid_: line, branch, path, principal variation, PV
 
 **Assertion**:
-A claim about a subject in a specific position, made by one of an engine's components during a search,
-recorded in the analysis along with the component that made it. For example, that the bishop on f3 is
+A claim about a subject in a specific position, made by one of an engine's components while analyzing,
+recorded in the iteration along with the component that made it. For example, that the bishop on f3 is
 bad, or that a transposition table has seen the position before.
 _Avoid_: event, finding, note
 
@@ -138,11 +148,11 @@ nodes record none.
 
 **Pruned node**:
 A node skipped after a cutoff. It is present in the analysis so the UI can show it, but it was never
-searched: it has no evaluation and no children.
+expanded or evaluated: it has no evaluation and no children.
 _Avoid_: pruned move
 
 **Visited node count**:
-The number of nodes in an analysis that are not pruned: how many variations the search looked at. On a
+The number of nodes in an analysis that are not pruned: how many variations the engine looked at. On a
 single exemplar, of two engines that pass the same number of checks, the one with the lower visited node
 count is better.
 
@@ -150,14 +160,17 @@ count is better.
 
 **Exemplar**:
 A position together with the checks an editor has specified for it. An engine passes an exemplar when its
-analysis of that position satisfies every check. A search that overruns its search budget fails every
+analysis of that position satisfies every check. An engine that overruns its analysis budget fails every
 check of its exemplar.
 _Avoid_: puzzle, test case, problem, study position
 
 **Check**:
 One thing an exemplar requires an engine's analysis of its position to contain. For example, that the
 analysis includes the variation Bxf7 Kxf7 d4, or that it asserts the bishop on f3 is bad in a given
-position. Checks only say what must be there, never what must not.
+position. Checks only say what must be there, never what must not. Each check says which iterations it looks
+at: either every iteration, passing if any one of them contains what it requires, or one specific iteration,
+failing if the analysis does not have that iteration. A specific iteration is named either by its depth or
+relatively, as the deepest finished iteration or the last iteration.
 _Avoid_: test, expectation, criterion
 
 **Suite**:
@@ -165,7 +178,7 @@ A named collection of exemplars that an editor maintains, for running engines ov
 _Avoid_: study, set, benchmark, collection
 
 **Suite run**:
-Running one or more engines over every exemplar in a suite with one search budget chosen for the run,
+Running one or more engines over every exemplar in a suite with one analysis budget chosen for the run,
 giving each engine's passed checks and visited node count per exemplar. On a single exemplar, the better
 engine passes more checks, or the same number with a lower visited node count. Over the suite, the better
 engine is the one that is better on more exemplars.
