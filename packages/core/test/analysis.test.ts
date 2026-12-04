@@ -1,7 +1,14 @@
 import { describe, expect, test } from "vitest";
-import { chosenChild, type Node } from "../src/analysis.ts";
+import {
+	analysisOf,
+	chosenChild,
+	deepestFinished,
+	finishedIteration,
+	type Node,
+	unfinishedIteration,
+} from "../src/analysis.ts";
+import { analyze } from "../src/analyze.ts";
 import * as core from "../src/index.ts";
-import { search } from "../src/search.ts";
 import { START, ticking } from "./fixtures.ts";
 
 function leaf(id: number, evaluation: number | null): Node {
@@ -39,18 +46,55 @@ describe("chosenChild", () => {
 		expect(chosenChild(parent(null, [leaf(1, 5)]))).toBeUndefined();
 	});
 
-	test("agrees with the chosen move search returns", () => {
+	test("agrees with the chosen move of every finished iteration analyze returns", () => {
 		for (const algorithm of ["minimax", "random"] as const) {
-			const { chosenMove, analysis } = search(
+			const { iterations } = analyze(
 				START,
 				{ algorithm, budgetMs: 500, seed: 4 },
 				ticking(),
 			);
-			expect(chosenChild(analysis.root)?.move).toBe(chosenMove);
+			for (const iteration of iterations) {
+				if (!iteration.finished) continue;
+				expect(chosenChild(iteration.root)?.move ?? null).toBe(
+					iteration.chosenMove,
+				);
+			}
 		}
 	});
 
 	test("is exported from the core entry", () => {
 		expect(core.chosenChild).toBe(chosenChild);
+	});
+});
+
+describe("analysisOf", () => {
+	const shallow = finishedIteration({
+		...parent(3, [leaf(1, 3)]),
+		depth: 1,
+		evaluation: 3,
+	});
+	const deeper = finishedIteration({
+		...parent(5, [leaf(1, 5)]),
+		depth: 2,
+		evaluation: 5,
+	});
+	const cutOff = unfinishedIteration({
+		...parent(null, [leaf(1, 9)]),
+		depth: 3,
+	});
+
+	test("answers with the deepest finished iteration's chosen move and evaluation", () => {
+		const analysis = analysisOf([shallow, deeper, cutOff]);
+		expect(analysis.chosenMove).toBe("m1");
+		expect(analysis.evaluation).toBe(5);
+		expect(deepestFinished(analysis)).toBe(deeper);
+	});
+
+	test("keeps the iterations as given", () => {
+		expect(analysisOf([shallow, cutOff]).iterations).toEqual([shallow, cutOff]);
+	});
+
+	test("throws without a finished iteration to answer from", () => {
+		expect(() => analysisOf([cutOff])).toThrow(/finished iteration/);
 	});
 });

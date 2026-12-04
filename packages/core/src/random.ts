@@ -1,10 +1,15 @@
-import type { Node, SearchAlgorithm } from "./analysis.ts";
+import {
+	type Analyzer,
+	analysisOf,
+	finishedIteration,
+	type Node,
+} from "./analysis.ts";
 import { staticEvaluation, staticEvaluationAtPly } from "./evaluate.ts";
 import { legalMoves, play, status } from "./position.ts";
 
 /**
  * mulberry32: a tiny seeded PRNG giving floats in [0, 1). Written here rather than reaching for
- * `Math.random` so that the same seed replays the same search.
+ * `Math.random` so that the same seed replays the same analysis.
  */
 export function mulberry32(seed: number): () => number {
 	let state = seed >>> 0;
@@ -18,12 +23,12 @@ export function mulberry32(seed: number): () => number {
 }
 
 /**
- * Picks one legal move uniformly at random and looks no further: the analysis is the root plus one leaf per
- * legal move, and only the chosen leaf is evaluated because it is the only one the algorithm looked at.
- * One evaluation is far within any budget, so it neither reads the clock nor searches deeper.
+ * Picks one legal move uniformly at random and looks no further: the analysis is one iteration, the root plus one leaf
+ * per legal move, and only the chosen leaf is evaluated because it is the only one the algorithm looked at.
+ * One evaluation is far within any budget, so it neither reads the clock nor looks deeper.
  */
-export const random: SearchAlgorithm = (position, { seed }) => {
-	// A game-over root is a leaf, so it has no children and a search depth of 0, as for every algorithm.
+export const random: Analyzer = (position, { seed }) => {
+	// A game-over root is a leaf, so it has no children and an analysis depth of 0, as for every algorithm.
 	const moves = status(position) === "ongoing" ? legalMoves(position) : [];
 	const depth = moves.length === 0 ? 0 : 1;
 	const chosen = Math.floor(mulberry32(seed)() * moves.length);
@@ -43,21 +48,17 @@ export const random: SearchAlgorithm = (position, { seed }) => {
 	});
 	const pick = children[chosen];
 	const evaluation = pick?.evaluation ?? staticEvaluation(position);
-	return {
-		chosenMove: pick?.move ?? null,
-		evaluation,
-		analysis: {
-			root: {
-				id: 0,
-				fen: position,
-				move: null,
-				depth,
-				entry: null,
-				exit: null,
-				evaluation,
-				pruned: false,
-				children,
-			},
-		},
-	};
+	return analysisOf([
+		finishedIteration({
+			id: 0,
+			fen: position,
+			move: null,
+			depth,
+			entry: null,
+			exit: null,
+			evaluation,
+			pruned: false,
+			children,
+		}),
+	]);
 };

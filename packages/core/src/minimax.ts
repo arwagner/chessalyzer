@@ -1,4 +1,9 @@
-import { chosenChild, type Node, type SearchAlgorithm } from "./analysis.ts";
+import {
+	type Analyzer,
+	analysisOf,
+	type EvaluatedNode,
+	type Node,
+} from "./analysis.ts";
 import { deepen, type PassResult } from "./deepen.ts";
 import { staticEvaluationAtPly } from "./evaluate.ts";
 import {
@@ -9,30 +14,31 @@ import {
 	status,
 } from "./position.ts";
 
-// Minimax evaluates every node it touches, so its nodes never carry the null evaluation of a pruned node.
-type EvaluatedNode = Node & { readonly evaluation: number };
+/**
+ * A node the budget ran out inside is kept with what it reached, unevaluated; `null` means the budget ran out
+ * before the node was reached at all.
+ */
+type Visit =
+	| { readonly done: true; readonly node: EvaluatedNode }
+	| { readonly done: false; readonly node: Node | null };
 
 /**
- * Minimax, deepened until the search budget runs out: White maximises, Black minimises, and every node the
- * deepest finished pass visited is in the analysis.
+ * Minimax, deepened until the analysis budget runs out: White maximises, Black minimises. Every node every
+ * iteration visited is in the analysis, the cut-off iteration's included.
  */
-export const minimax: SearchAlgorithm = (position, { budgetMs }, { clock }) => {
-	const root = deepen(budgetMs, clock, (depth, outOfTime) =>
-		minimaxPass(position, depth, outOfTime),
+export const minimax: Analyzer = (position, { budgetMs }, { clock }) =>
+	analysisOf(
+		deepen(budgetMs, clock, (depth, outOfTime) =>
+			minimaxPass(position, depth, outOfTime),
+		),
 	);
-	return {
-		chosenMove: chosenChild(root)?.move ?? null,
-		evaluation: root.evaluation,
-		analysis: { root },
-	};
-};
 
 function minimaxPass(
 	position: Position,
 	depth: number,
 	outOfTime: () => boolean,
-): PassResult<EvaluatedNode> | null {
-	// Lives in this call, not the module, so every pass numbers its nodes from 0.
+): PassResult {
+	// Lives in this call, not the module, so every iteration numbers its nodes from 0.
 	let nextId = 0;
 	let stoppedByDepth = false;
 
@@ -41,34 +47,44 @@ function minimaxPass(
 		move: string | null,
 		remaining: number,
 		ply: number,
-	): EvaluatedNode | null {
-		if (outOfTime()) return null;
+	): Visit {
+		if (outOfTime()) return { done: false, node: null };
 		const id = nextId++;
 		const common = { id, fen, move, depth: remaining, entry: null, exit: null };
 		const ongoing = status(fen) === "ongoing";
 		if (remaining === 0 || !ongoing) {
 			if (ongoing) stoppedByDepth = true;
+			const evaluation = staticEvaluationAtPly(fen, ply);
 			return {
-				...common,
-				evaluation: staticEvaluationAtPly(fen, ply),
-				pruned: false,
-				children: [],
+				done: true,
+				node: { ...common, evaluation, pruned: false, children: [] },
 			};
 		}
-		const children: EvaluatedNode[] = [];
+		const children: Node[] = [];
+		const evaluations: number[] = [];
 		for (const san of legalMoves(fen)) {
 			const child = visit(play(fen, san), san, remaining - 1, ply + 1);
-			if (child === null) return null;
-			children.push(child);
+			if (child.node !== null) children.push(child.node);
+			if (!child.done) {
+				return {
+					done: false,
+					node: { ...common, evaluation: null, pruned: false, children },
+				};
+			}
+			evaluations.push(child.node.evaluation);
 		}
-		const evaluations = children.map((c) => c.evaluation);
 		const evaluation =
 			sideToMove(fen) === "w"
 				? Math.max(...evaluations)
 				: Math.min(...evaluations);
-		return { ...common, evaluation, pruned: false, children };
+		return {
+			done: true,
+			node: { ...common, evaluation, pruned: false, children },
+		};
 	}
 
 	const root = visit(position, null, depth, 0);
-	return root === null ? null : { root, stoppedByDepth };
+	return root.done
+		? { finished: true, root: root.node, stoppedByDepth }
+		: { finished: false, root: root.node };
 }

@@ -9,7 +9,7 @@ const server = await startServer({
 	deps: {
 		// Non-negative and below 2^31 so a seed reads cleanly and fits any 32-bit PRNG an algorithm might use.
 		newSeed: () => randomInt(0, 2 ** 31),
-		// Monotonic, unlike Date.now, so a wall-clock adjustment cannot stretch or cut short a search budget.
+		// Monotonic, unlike Date.now, so a wall-clock adjustment cannot stretch or cut short an analysis budget.
 		clock: () => performance.now(),
 	},
 });

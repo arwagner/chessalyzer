@@ -1,10 +1,10 @@
-import type { Algorithm, SearchResult } from "@chessalyzer/core";
+import type { Algorithm, Analysis } from "@chessalyzer/core";
 
-export type SearchRequest = {
+export type AnalyzeRequest = {
 	/** Raw editor input: the server validates it and answers a bad FEN with a 400. */
 	readonly fen: string;
 	readonly algorithm: Algorithm;
-	/** The search budget in milliseconds; the server rejects one beyond its maximum. */
+	/** The analysis budget in milliseconds; the server rejects one beyond its maximum. */
 	readonly budgetMs: number;
 	/** Optional because only the random algorithm uses it; left out of the body when not given. */
 	readonly seed?: number;
@@ -20,7 +20,7 @@ export type FetchFn = (
 	},
 ) => Promise<Response>;
 
-export type SearchError = {
+export type AnalyzeError = {
 	/**
 	 * `rejected`: the server refused the request (400), so the message is about the editor's input.
 	 * `server`: any other failure the server reported. `network`: the server was never reached.
@@ -29,26 +29,26 @@ export type SearchError = {
 	readonly message: string;
 };
 
-export type SearchOutcome =
+export type AnalyzeOutcome =
 	| {
 			readonly ok: true;
-			readonly result: SearchResult;
-			/** The seed the server ran with, picked by it when the request had none, so the editor can replay the search. */
+			readonly analysis: Analysis;
+			/** The seed the server ran with, picked by it when the request had none, so the editor can replay the analysis. */
 			readonly seed: number;
 	  }
-	| { readonly ok: false; readonly error: SearchError };
+	| { readonly ok: false; readonly error: AnalyzeError };
 
-const SEARCH_PATH = "/api/search";
+const ANALYZE_PATH = "/api/analyze";
 
-/** Never throws: every failure comes back as a `SearchError` the UI can show. */
-export async function runSearch(
-	request: SearchRequest,
+/** Never throws: every failure comes back as an `AnalyzeError` the UI can show. */
+export async function requestAnalysis(
+	request: AnalyzeRequest,
 	fetchFn: FetchFn,
-): Promise<SearchOutcome> {
+): Promise<AnalyzeOutcome> {
 	let response: Response;
 	try {
-		// QUERY, as the server requires: a search is safe and idempotent but carries a body.
-		response = await fetchFn(SEARCH_PATH, {
+		// QUERY, as the server requires: analyzing is safe and idempotent but the request carries a body.
+		response = await fetchFn(ANALYZE_PATH, {
 			method: "QUERY",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify(request),
@@ -65,12 +65,14 @@ export async function runSearch(
 	}
 
 	if (response.ok) {
-		return isSearchResult(body)
-			? { ok: true, result: body, seed: body.seed }
-			: fail(
-					"server",
-					`server responded ${response.status} without a search result`,
-				);
+		if (isAnalysis(body)) {
+			const { seed, ...analysis } = body;
+			return { ok: true, analysis, seed };
+		}
+		return fail(
+			"server",
+			`server responded ${response.status} without an analysis`,
+		);
 	}
 	return fail(
 		response.status === 400 ? "rejected" : "server",
@@ -80,18 +82,17 @@ export async function runSearch(
 
 // A shallow check: the server is ours, so this guards against a proxy's or dev server's page, not a
 // malformed analysis. The seed is required because the server always reports the one it ran with.
-function isSearchResult(
+function isAnalysis(
 	body: unknown,
-): body is SearchResult & { readonly seed: number } {
+): body is Analysis & { readonly seed: number } {
 	const record = asRecord(body);
 	if (record === undefined) return false;
-	const { evaluation, analysis, seed } = record;
+	const { evaluation, iterations, seed } = record;
 	return (
 		typeof evaluation === "number" &&
 		typeof seed === "number" &&
-		typeof analysis === "object" &&
-		analysis !== null &&
-		"root" in analysis
+		Array.isArray(iterations) &&
+		iterations.length > 0
 	);
 }
 
@@ -106,7 +107,7 @@ function asRecord(body: unknown): Record<string, unknown> | undefined {
 		: undefined;
 }
 
-function fail(kind: SearchError["kind"], text: string): SearchOutcome {
+function fail(kind: AnalyzeError["kind"], text: string): AnalyzeOutcome {
 	return { ok: false, error: { kind, message: text } };
 }
 

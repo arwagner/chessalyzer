@@ -1,8 +1,8 @@
-import type { Analysis } from "@chessalyzer/core";
-import { type Expanded, visibleRows } from "./analysisTree.ts";
+import type { Iteration } from "@chessalyzer/core";
+import { type Expanded, visibleRows } from "./iterationTree.ts";
 
-export type AnalysisTreeProps = {
-	readonly analysis: Analysis;
+export type IterationTreeProps = {
+	readonly iteration: Iteration;
 	readonly expanded: Expanded;
 	readonly selected: number;
 	readonly onToggle: (id: number) => void;
@@ -11,17 +11,17 @@ export type AnalysisTreeProps = {
 
 const ROOT_LABEL = "start";
 
-/** Draws the rows the analysis tree model gives it; which rows show and which is chosen is decided there. */
-export function AnalysisTree({
-	analysis,
+/** Draws the rows the iteration tree model gives it; which rows show and which is chosen is decided there. */
+export function IterationTree({
+	iteration,
 	expanded,
 	selected,
 	onToggle,
 	onSelect,
-}: AnalysisTreeProps) {
+}: IterationTreeProps) {
 	return (
-		<ul aria-label="Analysis" className="analysis-tree">
-			{visibleRows(analysis, expanded).map((row) => {
+		<ul aria-label="Variations" className="analysis-tree">
+			{visibleRows(iteration, expanded).map((row) => {
 				const label = row.move ?? ROOT_LABEL;
 				return (
 					<li

@@ -5,16 +5,16 @@ import {
 	type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
-import { type Clock, search as coreSearch } from "@chessalyzer/core";
-import { parseSearchRequest } from "./request.ts";
+import { type Clock, analyze as coreAnalyze } from "@chessalyzer/core";
+import { parseAnalyzeRequest } from "./request.ts";
 
 export type ServerDeps = {
 	/** Where a seed comes from when the request has none. Injected so tests can pin it. */
 	readonly newSeed: () => number;
-	/** The clock every search measures its budget against. Injected so tests can run searches on fake time. */
+	/** The clock every analysis budget is measured against. Injected so tests can analyze on fake time. */
 	readonly clock: Clock;
 	/** Defaults to core's; injectable so tests can make it fail. */
-	readonly search?: typeof coreSearch;
+	readonly analyze?: typeof coreAnalyze;
 };
 
 export type RunningServer = {
@@ -23,7 +23,12 @@ export type RunningServer = {
 	readonly close: () => Promise<void>;
 };
 
-const SEARCH_PATH = "/api/search";
+// /api/search is the route's name from before "analyze" replaced "search". The deploy's health checks
+// (.github/workflows/deploy.yml and millwright's deploy script) still call it, so it stays until they move.
+const ANALYZE_PATHS: ReadonlySet<string> = new Set([
+	"/api/analyze",
+	"/api/search",
+]);
 
 export function createServer(deps: ServerDeps): Server {
 	return createHttpServer((req, res) => {
@@ -61,11 +66,11 @@ async function handle(
 ): Promise<void> {
 	// The base only exists to let URL parse a path; the host header is never trusted for routing.
 	const { pathname } = new URL(req.url ?? "/", "http://localhost");
-	if (pathname !== SEARCH_PATH) {
+	if (!ANALYZE_PATHS.has(pathname)) {
 		sendJson(res, 404, { error: `no route for ${pathname}` });
 		return;
 	}
-	// QUERY rather than POST: a search is safe and idempotent, so caches and retries may treat it like GET,
+	// QUERY rather than POST: analyzing is safe and idempotent, so caches and retries may treat it like GET,
 	// but its input is a body rather than a query string.
 	if (req.method !== "QUERY") {
 		res.setHeader("allow", "QUERY");
@@ -73,7 +78,7 @@ async function handle(
 		return;
 	}
 
-	const parsed = parseSearchRequest(await readBody(req));
+	const parsed = parseAnalyzeRequest(await readBody(req));
 	if (!parsed.ok) {
 		sendJson(res, 400, { error: parsed.error });
 		return;
@@ -81,12 +86,12 @@ async function handle(
 	const { position, algorithm, budgetMs } = parsed.request;
 	const seed = parsed.request.seed ?? deps.newSeed();
 	// Echoed so any response, including one whose seed the server picked, can be replayed exactly.
-	const result = (deps.search ?? coreSearch)(
+	const analysis = (deps.analyze ?? coreAnalyze)(
 		position,
 		{ algorithm, budgetMs, seed },
 		{ clock: deps.clock },
 	);
-	sendJson(res, 200, { ...result, seed });
+	sendJson(res, 200, { ...analysis, seed });
 }
 
 async function readBody(req: IncomingMessage): Promise<string> {

@@ -1,8 +1,9 @@
 import {
+	type Analysis,
+	analyze,
 	type Clock,
+	deepestFinished,
 	parsePosition,
-	type SearchResult,
-	search,
 } from "@chessalyzer/core";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { MAX_BUDGET_MS } from "../src/request.ts";
@@ -13,8 +14,8 @@ const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 const FIXED_SEED = 424242;
 
-// Searches measure their budget as a difference in readings, so a fake clock that moves on 1 ms per reading
-// gives the same result for the same request however many searches have read it before.
+// Analyzing measures the budget as a difference in readings, so a fake clock that moves on 1 ms per reading
+// gives the same analysis for the same request however many requests have read it before.
 function ticking(): Clock {
 	let now = 0;
 	return () => now++;
@@ -33,7 +34,7 @@ afterEach(async () => {
 	await server.close();
 });
 
-function query(body: unknown, path = "/api/search"): Promise<Response> {
+function query(body: unknown, path = "/api/analyze"): Promise<Response> {
 	return fetch(new URL(path, server.url), {
 		method: "QUERY",
 		headers: { "content-type": "application/json" },
@@ -41,10 +42,10 @@ function query(body: unknown, path = "/api/search"): Promise<Response> {
 	});
 }
 
-type SearchResponse = SearchResult & { readonly seed: number };
+type AnalyzeResponse = Analysis & { readonly seed: number };
 
-describe("QUERY /api/search", () => {
-	test("returns the same result as calling search directly with that seed", async () => {
+describe("QUERY /api/analyze", () => {
+	test("returns the same analysis as calling analyze directly with that seed", async () => {
 		const response = await query({
 			fen: MATE_IN_ONE,
 			algorithm: "minimax",
@@ -54,10 +55,10 @@ describe("QUERY /api/search", () => {
 
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toMatch(/^application\/json/);
-		const body = (await response.json()) as SearchResponse;
+		const body = (await response.json()) as AnalyzeResponse;
 		const parsed = parsePosition(MATE_IN_ONE);
 		if (!parsed.ok) throw new Error(parsed.error);
-		const direct = search(
+		const direct = analyze(
 			parsed.position,
 			{ algorithm: "minimax", budgetMs: 200, seed: 7 },
 			{ clock: ticking() },
@@ -65,7 +66,7 @@ describe("QUERY /api/search", () => {
 		expect(body.chosenMove).toBe(direct.chosenMove);
 		expect(body.chosenMove).toBe("Ra8#");
 		expect(body.evaluation).toBe(direct.evaluation);
-		expect(body.analysis).toEqual(direct.analysis);
+		expect(body.iterations).toEqual(direct.iterations);
 		expect(body.seed).toBe(7);
 	});
 
@@ -77,14 +78,14 @@ describe("QUERY /api/search", () => {
 		});
 
 		expect(response.status).toBe(200);
-		const body = (await response.json()) as SearchResponse;
+		const body = (await response.json()) as AnalyzeResponse;
 		expect(body.seed).toBe(FIXED_SEED);
 	});
 
-	test("replaying a response's seed gives the same result", async () => {
+	test("replaying a response's seed gives the same analysis", async () => {
 		const first = (await (
 			await query({ fen: START, algorithm: "minimax", budgetMs: 100 })
-		).json()) as SearchResponse;
+		).json()) as AnalyzeResponse;
 		const replay = (await (
 			await query({
 				fen: START,
@@ -92,7 +93,7 @@ describe("QUERY /api/search", () => {
 				budgetMs: 100,
 				seed: first.seed,
 			})
-		).json()) as SearchResponse;
+		).json()) as AnalyzeResponse;
 
 		expect(replay).toEqual(first);
 	});
@@ -148,7 +149,7 @@ describe("QUERY /api/search", () => {
 	}
 
 	test("rejects POST with 405 and says QUERY is allowed", async () => {
-		const response = await fetch(new URL("/api/search", server.url), {
+		const response = await fetch(new URL("/api/analyze", server.url), {
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify(valid),
@@ -160,14 +161,14 @@ describe("QUERY /api/search", () => {
 	});
 
 	test("rejects GET with 405", async () => {
-		const response = await fetch(new URL("/api/search", server.url));
+		const response = await fetch(new URL("/api/analyze", server.url));
 
 		expect(response.status).toBe(405);
 		expect(response.headers.get("allow")).toBe("QUERY");
 	});
 });
 
-test("searches measure their budget on the injected clock", async () => {
+test("analyses measure their budget on the injected clock", async () => {
 	// Every reading is a second later than the last, so any budget runs out before depth 1.
 	let now = 0;
 	const slow = await startServer({
@@ -175,16 +176,25 @@ test("searches measure their budget on the injected clock", async () => {
 		deps: { newSeed: () => 1, clock: () => (now += 1000) },
 	});
 	try {
-		const response = await fetch(new URL("/api/search", slow.url), {
+		const response = await fetch(new URL("/api/analyze", slow.url), {
 			method: "QUERY",
 			body: JSON.stringify({ fen: START, algorithm: "minimax", budgetMs: 500 }),
 		});
-		const body = (await response.json()) as SearchResponse;
-		expect(body.analysis.root.depth).toBe(0);
+		const body = (await response.json()) as AnalyzeResponse;
+		expect(deepestFinished(body).root.depth).toBe(0);
 		expect(body.chosenMove).toBeNull();
 	} finally {
 		await slow.close();
 	}
+});
+
+test("the old /api/search route still answers, for the deploy's health checks", async () => {
+	const body = { fen: START, algorithm: "random", budgetMs: 1, seed: 3 };
+	const old = await query(body, "/api/search");
+	const current = await query(body);
+
+	expect(old.status).toBe(200);
+	expect(await old.json()).toEqual(await current.json());
 });
 
 test("an unknown route is 404", async () => {
@@ -194,19 +204,19 @@ test("an unknown route is 404", async () => {
 	expect(await response.json()).toHaveProperty("error");
 });
 
-test("a search that throws is a 500 with a JSON error, not a dropped connection", async () => {
+test("an analysis that throws is a 500 with a JSON error, not a dropped connection", async () => {
 	const failing = await startServer({
 		port: 0,
 		deps: {
 			newSeed: () => 1,
 			clock: ticking(),
-			search: () => {
-				throw new Error("search exploded");
+			analyze: () => {
+				throw new Error("analysis exploded");
 			},
 		},
 	});
 	try {
-		const response = await fetch(new URL("/api/search", failing.url), {
+		const response = await fetch(new URL("/api/analyze", failing.url), {
 			method: "QUERY",
 			body: JSON.stringify({ fen: START, algorithm: "minimax", budgetMs: 100 }),
 		});

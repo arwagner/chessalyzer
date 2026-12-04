@@ -1,30 +1,58 @@
-import type { Algorithm, SearchResult } from "@chessalyzer/core";
+import {
+	type Algorithm,
+	type Analysis,
+	deepestFinished,
+	type Iteration,
+} from "@chessalyzer/core";
 import { type FormEvent, useState } from "react";
-import { AnalysisTree } from "./AnalysisTree.tsx";
+import { type FetchFn, requestAnalysis } from "./analyzeClient.ts";
+import { Board } from "./Board.tsx";
+import { IterationTree } from "./IterationTree.tsx";
 import {
 	type Expanded,
 	initialExpanded,
 	selectNode,
 	toggleNode,
-} from "./analysisTree.ts";
-import { Board } from "./Board.tsx";
-import { type FetchFn, runSearch } from "./searchClient.ts";
+} from "./iterationTree.ts";
 
 export const START_FEN =
 	"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
-/** Only random for now, as the ticket asks, though search also runs minimax; more join in later tickets. */
+/** Only random for now, as the ticket asks, though analyze also runs minimax; more join in later tickets. */
 const ALGORITHMS: readonly Algorithm[] = ["random"];
 
 // In milliseconds. The server rejects a longer budget: the analysis grows too big to send or draw.
 const BUDGETS = [100, 250, 500, 1000, 2000, 5000] as const;
 
 type Shown = {
-	readonly result: SearchResult;
+	readonly analysis: Analysis;
 	readonly seed: number;
+	/** Index into the analysis's iterations of the one the tree shows. */
+	readonly iteration: number;
 	readonly expanded: Expanded;
 	readonly selected: number;
 };
+
+/** Opens an iteration fresh: node ids are only unique within an iteration, so nothing carries over. */
+function showIteration(shown: Omit<Shown, "expanded" | "selected">): Shown {
+	const iteration = iterationOf(shown);
+	return {
+		...shown,
+		expanded: initialExpanded(iteration),
+		selected: iteration.root.id,
+	};
+}
+
+function iterationOf(shown: Pick<Shown, "analysis" | "iteration">): Iteration {
+	const iteration = shown.analysis.iterations[shown.iteration];
+	if (iteration === undefined) throw new Error("no such iteration");
+	return iteration;
+}
+
+function iterationLabel(iteration: Iteration): string {
+	const depth = `Depth ${iteration.root.depth}`;
+	return iteration.finished ? depth : `${depth} (unfinished)`;
+}
 
 /** `fetchFn` is the network, passed in so tests can stand in for the server. */
 export function App({ fetchFn }: { readonly fetchFn: FetchFn }) {
@@ -40,31 +68,31 @@ export function App({ fetchFn }: { readonly fetchFn: FetchFn }) {
 		event.preventDefault();
 		setRunning(true);
 		const seed = seedText.trim() === "" ? undefined : Number(seedText);
-		const outcome = await runSearch(
+		const outcome = await requestAnalysis(
 			{ fen, algorithm, budgetMs, ...(seed === undefined ? {} : { seed }) },
 			fetchFn,
 		);
 		setRunning(false);
 		if (outcome.ok) {
-			const { analysis } = outcome.result;
+			const { analysis, seed } = outcome;
 			setError(null);
-			setShown({
-				result: outcome.result,
-				seed: outcome.seed,
-				expanded: initialExpanded(analysis),
-				selected: analysis.root.id,
-			});
+			// Opens on the iteration the engine's answer comes from.
+			setShown(
+				showIteration({
+					analysis,
+					seed,
+					iteration: analysis.iterations.indexOf(deepestFinished(analysis)),
+				}),
+			);
 		} else {
 			setError(outcome.error.message);
-			// A result left up would no longer match the form, so it goes with the failed run.
+			// An analysis left up would no longer match the form, so it goes with the failed run.
 			setShown(null);
 		}
 	}
 
-	// Before any search the board previews what the editor typed.
-	const boardFen = shown
-		? selectNode(shown.result.analysis, shown.selected)
-		: fen;
+	// Before any analysis the board previews what the editor typed.
+	const boardFen = shown ? selectNode(iterationOf(shown), shown.selected) : fen;
 
 	return (
 		<>
@@ -76,19 +104,19 @@ export function App({ fetchFn }: { readonly fetchFn: FetchFn }) {
 					</a>
 					<nav aria-label="Workspace sections">
 						<a href="#position">Position</a>
-						<a href="#search">Search</a>
+						<a href="#setup">Setup</a>
 						<a href="#analysis">Analysis</a>
 					</nav>
 				</div>
 			</header>
 			<main id="workspace" className="workspace">
-				<h1>Analysis workspace</h1>
+				<h1>Workspace</h1>
 				<div className="workspace-grid">
 					<Board fen={boardFen} />
 					<div className="inspector">
-						<section id="search" className="panel">
+						<section id="setup" className="panel">
 							<div className="panel-heading">
-								<h2>Search setup</h2>
+								<h2>Setup</h2>
 							</div>
 							<form onSubmit={run}>
 								<div className="field">
@@ -146,7 +174,7 @@ export function App({ fetchFn }: { readonly fetchFn: FetchFn }) {
 								</div>
 								<button className="run" type="submit" disabled={running}>
 									<span className="play" aria-hidden="true" />
-									{running ? "Running…" : "Run search"}
+									{running ? "Analyzing…" : "Analyze"}
 								</button>
 								{error !== null && (
 									<p className="error" role="alert">
@@ -161,19 +189,19 @@ export function App({ fetchFn }: { readonly fetchFn: FetchFn }) {
 							</div>
 							{shown ? (
 								<>
-									<section aria-label="Search result">
+									<section aria-label="Summary">
 										<dl className="result">
 											<div>
 												<dt>Chosen move</dt>
-												<dd>{shown.result.chosenMove ?? "None"}</dd>
+												<dd>{shown.analysis.chosenMove ?? "None"}</dd>
 											</div>
 											<div>
 												<dt>Evaluation</dt>
-												<dd>{shown.result.evaluation} cp</dd>
+												<dd>{shown.analysis.evaluation} cp</dd>
 											</div>
 											<div>
-												<dt>Search depth</dt>
-												<dd>{shown.result.analysis.root.depth}</dd>
+												<dt>Analysis depth</dt>
+												<dd>{deepestFinished(shown.analysis).root.depth}</dd>
 											</div>
 											<div>
 												<dt>Seed</dt>
@@ -181,8 +209,30 @@ export function App({ fetchFn }: { readonly fetchFn: FetchFn }) {
 											</div>
 										</dl>
 									</section>
-									<AnalysisTree
-										analysis={shown.result.analysis}
+									<div className="field">
+										<label htmlFor="iteration">Iteration</label>
+										<select
+											id="iteration"
+											value={shown.iteration}
+											onChange={(e) =>
+												setShown(
+													showIteration({
+														...shown,
+														iteration: Number(e.target.value),
+													}),
+												)
+											}
+										>
+											{shown.analysis.iterations.map((it, i) => (
+												// One iteration per depth, so the depth is a unique key.
+												<option key={it.root.depth} value={i}>
+													{iterationLabel(it)}
+												</option>
+											))}
+										</select>
+									</div>
+									<IterationTree
+										iteration={iterationOf(shown)}
 										expanded={shown.expanded}
 										selected={shown.selected}
 										onToggle={(id) =>
@@ -210,8 +260,8 @@ export function App({ fetchFn }: { readonly fetchFn: FetchFn }) {
 									</svg>
 									<p>
 										{running
-											? "Searching the position…"
-											: "Run a search to explore its variations."}
+											? "Analyzing the position…"
+											: "Analyze a position to explore its variations."}
 									</p>
 								</div>
 							)}

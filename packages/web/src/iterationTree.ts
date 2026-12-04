@@ -1,33 +1,33 @@
 import {
-	type Analysis,
 	chosenChild,
+	type Iteration,
 	type Node,
 	type Position,
 } from "@chessalyzer/core";
 
 /**
- * The ids of the nodes whose children are shown. Kept apart from the analysis so a new search's analysis
- * can be dropped in without the view model owning it, and so a collapsed node remembers what was open
- * beneath it when it is reopened.
+ * The ids of the nodes whose children are shown. Kept apart from the iteration so a new iteration can be
+ * dropped in without the view model owning it, and so a collapsed node remembers what was open beneath it
+ * when it is reopened.
  */
 export type Expanded = ReadonlySet<number>;
 
 /** One line of the tree view. */
 export type TreeRow = {
 	readonly id: number;
-	/** The node's ply, which the view indents by. Not its depth, which counts plies left to search. */
+	/** The node's ply, which the view indents by. Not its depth, which counts plies left to look ahead. */
 	readonly ply: number;
 	readonly move: string | null;
 	readonly evaluation: number | null;
-	/** The move the search settled on from the parent: see `chosenChild`. Never true for the root. */
+	/** The move the engine settled on from the parent: see `chosenChild`. Never true for the root. */
 	readonly chosen: boolean;
 	readonly hasChildren: boolean;
 	readonly expanded: boolean;
 };
 
 /** The root starts open so the first view shows the moves considered at the root, and nothing deeper. */
-export function initialExpanded(analysis: Analysis): Expanded {
-	return new Set([analysis.root.id]);
+export function initialExpanded(iteration: Iteration): Expanded {
+	return new Set([iteration.root.id]);
 }
 
 export function toggleNode(expanded: Expanded, id: number): Expanded {
@@ -36,9 +36,9 @@ export function toggleNode(expanded: Expanded, id: number): Expanded {
 	return next;
 }
 
-export function expandAll(analysis: Analysis): Expanded {
+export function expandAll(iteration: Iteration): Expanded {
 	const ids = new Set<number>();
-	walk(analysis.root, (n) => {
+	walk(iteration.root, (n) => {
 		if (n.children.length > 0) ids.add(n.id);
 	});
 	return ids;
@@ -50,7 +50,10 @@ export function collapseAll(): Expanded {
 }
 
 /** Rows in display order: each node, then its children if it is expanded, depth first in move order. */
-export function visibleRows(analysis: Analysis, expanded: Expanded): TreeRow[] {
+export function visibleRows(
+	iteration: Iteration,
+	expanded: Expanded,
+): TreeRow[] {
 	const rows: TreeRow[] = [];
 	function add(n: Node, ply: number, chosen: boolean): void {
 		const open = expanded.has(n.id);
@@ -67,13 +70,13 @@ export function visibleRows(analysis: Analysis, expanded: Expanded): TreeRow[] {
 		const pick = chosenChild(n);
 		for (const c of n.children) add(c, ply + 1, c === pick);
 	}
-	add(analysis.root, 0, false);
+	add(iteration.root, 0, false);
 	return rows;
 }
 
-/** The position to show on the board. An unknown id (say, from a previous search's analysis) falls back to the root. */
-export function selectNode(analysis: Analysis, id: number): Position {
-	return find(analysis.root, id)?.fen ?? analysis.root.fen;
+/** The position to show on the board. An unknown id (say, from another iteration) falls back to the root. */
+export function selectNode(iteration: Iteration, id: number): Position {
+	return find(iteration.root, id)?.fen ?? iteration.root.fen;
 }
 
 function find(n: Node, id: number): Node | undefined {

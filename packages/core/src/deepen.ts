@@ -1,38 +1,54 @@
-import type { Clock, Node } from "./analysis.ts";
+import {
+	type Clock,
+	type EvaluatedNode,
+	finishedIteration,
+	type Iteration,
+	type Node,
+	unfinishedIteration,
+} from "./analysis.ts";
 
-/** What one finished depth-limited pass found. */
-export type PassResult<N extends Node> = {
-	readonly root: N;
-	/** Whether any leaf was ongoing and only stopped by depth, so a deeper pass could see more. */
-	readonly stoppedByDepth: boolean;
-};
+/** What one depth-limited pass reached. */
+export type PassResult =
+	| {
+			readonly finished: true;
+			readonly root: EvaluatedNode;
+			/** Whether any leaf was ongoing and only stopped by depth, so a deeper pass could see more. */
+			readonly stoppedByDepth: boolean;
+	  }
+	| {
+			readonly finished: false;
+			/** The nodes it reached before the budget ran out; null if it ran out before the root. */
+			readonly root: Node | null;
+	  };
 
-/** One depth-limited search from the root, or null if it ran out of budget part way. */
-export type DepthPass<N extends Node> = (
-	depth: number,
-	outOfTime: () => boolean,
-) => PassResult<N> | null;
+/** One depth-limited pass from the root, stopping at the first `outOfTime()` that is true. */
+export type DepthPass = (depth: number, outOfTime: () => boolean) => PassResult;
 
 /**
- * Iterative deepening: how an engine picks its own search depth within a search budget. Runs `pass` at depth
- * 0, 1, 2, ... and returns the root of the deepest pass that finished in time. A pass that runs out is
- * thrown away whole, so the analysis never mixes depths. Stops early once no leaf of a pass was stopped by
- * depth, since deeper passes would find the same tree.
+ * Iterative deepening: how an engine picks its own analysis depth within an analysis budget. Runs `pass` at
+ * depth 0, 1, 2, ... and keeps one iteration per pass, the one the budget cut off included, so the analysis
+ * shows all the work the engine did. Stops early once no leaf of a pass was stopped by depth, since deeper
+ * passes would find the same tree.
  */
-export function deepen<N extends Node>(
+export function deepen(
 	budgetMs: number,
 	clock: Clock,
-	pass: DepthPass<N>,
-): N {
+	pass: DepthPass,
+): Iteration[] {
 	const start = clock();
 	const outOfTime = () => clock() - start >= budgetMs;
-	// Depth 0 is one static evaluation, too cheap to time, so every search has an analysis to return.
-	let deepest = pass(0, () => false);
-	if (deepest === null) throw new Error("a depth 0 pass cannot run out");
-	for (let depth = 1; deepest.stoppedByDepth; depth++) {
+	// Depth 0 is one static evaluation, too cheap to time, so every analysis has a finished iteration.
+	let last = pass(0, () => false);
+	if (!last.finished) throw new Error("a depth 0 pass cannot run out");
+	const iterations: Iteration[] = [finishedIteration(last.root)];
+	for (let depth = 1; last.stoppedByDepth; depth++) {
 		const next = pass(depth, outOfTime);
-		if (next === null) break;
-		deepest = next;
+		if (!next.finished) {
+			if (next.root !== null) iterations.push(unfinishedIteration(next.root));
+			break;
+		}
+		iterations.push(finishedIteration(next.root));
+		last = next;
 	}
-	return deepest.root;
+	return iterations;
 }

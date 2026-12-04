@@ -6,15 +6,15 @@ exemplars, in a UI. TypeScript frontend and backend.
 Work is done by [aint-farm](https://github.com/arwagner/aint-farm): label an issue `agent:explore`,
 `agent:implement` or `agent:implement-spec`, or a PR `agent:review`. See `.factory.yml`.
 
-The words used across code, issues and specs (position, engine, search budget, analysis, pruned node, ...)
+The words used across code, issues and specs (position, engine, analysis budget, analysis, iteration, ...)
 are defined in [GLOSSARY.md](GLOSSARY.md).
 
 ## Layout
 
 npm workspaces:
 
-- `packages/core` (`@chessalyzer/core`): pure TypeScript board, static evaluation and search, on top of
-  `chess.js`. No DOM or Node APIs. Search reads time only from a clock it is passed, so it stays
+- `packages/core` (`@chessalyzer/core`): pure TypeScript board, static evaluation and analyzing, on top of
+  `chess.js`. No DOM or Node APIs. Analyzing reads time only from a clock it is passed, so it stays
   deterministic given its inputs.
 - `packages/server` (`@chessalyzer/server`): Node HTTP API over core.
 - `packages/web` (`@chessalyzer/web`): Vite + React UI.
@@ -41,12 +41,13 @@ Leave `HOST` unset for `npm run dev`: the server would bind it, but the proxy al
 
 `npm start` runs the API on `127.0.0.1:3001` (override with `PORT`/`HOST`, or `--port <n>`).
 
-`QUERY /api/search` takes a JSON body `{ fen, algorithm, budgetMs, seed? }` (`algorithm` one that core
-implements, today `random` and `minimax`; `budgetMs` the search budget, an integer number of milliseconds from
-1 to 5000) and returns the search result (`chosenMove`, `evaluation` and `analysis`) plus the `seed` used. The
-engine picks its own search depth within the budget. The server measures budgets on the real clock, so sending
-the seed back replays the same random choices, but the search may reach a different depth on a slower or busier
-machine. A bad body is a 400 with `{ "error": "..." }`, other methods are a 405.
+`QUERY /api/analyze` takes a JSON body `{ fen, algorithm, budgetMs, seed? }` (`algorithm` one that core
+implements, today `random` and `minimax`; `budgetMs` the analysis budget, an integer number of milliseconds from
+1 to 5000) and returns the analysis (`iterations`, plus the `chosenMove` and `evaluation` of the deepest finished
+iteration) and the `seed` used. The engine picks its own analysis depth within the budget. The server measures
+budgets on the real clock, so sending the seed back replays the same random choices, but the engine may reach a
+different depth on a slower or busier machine. `/api/search` is the same route under its old name, kept while
+the deploy's health checks still call it. A bad body is a 400 with `{ "error": "..." }`, other methods are a 405.
 QUERY is the HTTP method for a safe, idempotent request with a body: `fetch(url, { method: "QUERY", body })`.
 
 ## Web
@@ -62,4 +63,4 @@ checks above, then sends the commit to the box over an SSH key that can only run
 `scripts/chessalyzer-deploy.sh` (github.com/arwagner/millwright; its README's Chessalyzer section has the
 rest). On the box, `Dockerfile` builds two images: `api` (the server) and `web` (the built UI, served as static
 files). Caddy sends `/api/*` to the first and everything else to the second. If the new release does not
-answer a search and serve the page, the box rolls back to the previous one and the workflow fails.
+answer an analysis request and serve the page, the box rolls back to the previous one and the workflow fails.

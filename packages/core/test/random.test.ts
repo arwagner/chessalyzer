@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vitest";
-import type { SearchOptions, SearchResult } from "../src/analysis.ts";
+import type { Analysis, AnalyzeOptions, Node } from "../src/analysis.ts";
+import { analyze } from "../src/analyze.ts";
 import { MATE_EVALUATION, staticEvaluation } from "../src/evaluate.ts";
 import { type Position, play } from "../src/position.ts";
 import { mulberry32 } from "../src/random.ts";
-import { search } from "../src/search.ts";
 import {
 	parsed,
 	SCHOLARS_MATE,
@@ -12,34 +12,42 @@ import {
 	ticking,
 } from "./fixtures.ts";
 
-function randomly(seed: number): SearchOptions {
+function randomly(seed: number): AnalyzeOptions {
 	return { algorithm: "random", budgetMs: 100, seed };
 }
 
-function searchRandomly(position: Position, seed: number): SearchResult {
-	return search(position, randomly(seed), ticking());
+function analyzeRandomly(position: Position, seed: number): Analysis {
+	return analyze(position, randomly(seed), ticking());
 }
 
-describe("search with random", () => {
+/** random makes exactly one iteration; this is its root, failing the test if there is not exactly one. */
+function rootOf(analysis: Analysis): Node {
+	expect(analysis.iterations).toHaveLength(1);
+	const [only] = analysis.iterations;
+	if (only === undefined) throw new Error("no iteration");
+	return only.root;
+}
+
+describe("analyze with random", () => {
 	test("from the start position the root has 20 children and the chosen move is one of them", () => {
-		const { chosenMove, analysis } = searchRandomly(START, 1);
-		const moves = analysis.root.children.map((c) => c.move);
+		const analysis = analyzeRandomly(START, 1);
+		const moves = rootOf(analysis).children.map((c) => c.move);
 		expect(moves).toHaveLength(20);
-		expect(moves).toContain(chosenMove);
+		expect(moves).toContain(analysis.chosenMove);
 	});
 
 	test("the evaluation is the static evaluation after the chosen move, and only that child is evaluated", () => {
-		const { chosenMove, evaluation, analysis } = searchRandomly(
+		const analysis = analyzeRandomly(
 			parsed("4k3/8/8/3q4/8/8/3Q4/4K3 b - - 0 1"),
 			7,
 		);
+		const { chosenMove, evaluation } = analysis;
+		const root = rootOf(analysis);
 		if (chosenMove === null) throw new Error("expected a move");
-		const chosen = analysis.root.children.filter((c) => c.evaluation !== null);
+		const chosen = root.children.filter((c) => c.evaluation !== null);
 		expect(chosen.map((c) => c.move)).toEqual([chosenMove]);
-		expect(evaluation).toBe(
-			staticEvaluation(play(analysis.root.fen, chosenMove)),
-		);
-		expect(analysis.root.evaluation).toBe(evaluation);
+		expect(evaluation).toBe(staticEvaluation(play(root.fen, chosenMove)));
+		expect(root.evaluation).toBe(evaluation);
 	});
 
 	test("a mate it happens to pick is evaluated by its ply, as minimax evaluates it", () => {
@@ -47,76 +55,76 @@ describe("search with random", () => {
 		// one seed's choice.
 		const position = parsed("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1");
 		const mating = Array.from({ length: 200 }, (_, seed) =>
-			searchRandomly(position, seed),
+			analyzeRandomly(position, seed),
 		).find((r) => r.chosenMove === "Ra8#");
 		if (mating === undefined) throw new Error("no seed picked the mate");
 		expect(mating.evaluation).toBe(MATE_EVALUATION - 1);
 	});
 
 	test("ids are unique and assigned in visit order, children in move order", () => {
-		const { analysis } = searchRandomly(START, 3);
-		expect(analysis.root.id).toBe(0);
-		expect(analysis.root.children.map((c) => c.id)).toEqual(
-			analysis.root.children.map((_, i) => i + 1),
+		const root = rootOf(analyzeRandomly(START, 3));
+		expect(root.id).toBe(0);
+		expect(root.children.map((c) => c.id)).toEqual(
+			root.children.map((_, i) => i + 1),
 		);
-		const moves = analysis.root.children.map((c) => c.move ?? "");
+		const moves = root.children.map((c) => c.move ?? "");
 		expect(moves).toEqual([...moves].sort());
 	});
 
-	test("the same seed twice gives deep-equal results", () => {
-		expect(searchRandomly(START, 42)).toEqual(searchRandomly(START, 42));
+	test("the same seed twice gives deep-equal analyses", () => {
+		expect(analyzeRandomly(START, 42)).toEqual(analyzeRandomly(START, 42));
 	});
 
 	test("across a range of seeds more than one distinct move is picked", () => {
 		const picked = new Set(
 			Array.from(
 				{ length: 50 },
-				(_, seed) => searchRandomly(START, seed).chosenMove,
+				(_, seed) => analyzeRandomly(START, seed).chosenMove,
 			),
 		);
 		expect(picked.size).toBeGreaterThan(1);
 	});
 
 	test("a checkmated position has no chosen move", () => {
-		const result = searchRandomly(SCHOLARS_MATE, 1);
+		const result = analyzeRandomly(SCHOLARS_MATE, 1);
 		expect(result.chosenMove).toBeNull();
-		expect(result.analysis.root.children).toEqual([]);
+		expect(rootOf(result).children).toEqual([]);
 		expect(result.evaluation).toBe(staticEvaluation(SCHOLARS_MATE));
 	});
 
 	test("a stalemated position has no chosen move", () => {
-		const result = searchRandomly(STALEMATE, 1);
+		const result = analyzeRandomly(STALEMATE, 1);
 		expect(result.chosenMove).toBeNull();
-		expect(result.analysis.root.children).toEqual([]);
+		expect(rootOf(result).children).toEqual([]);
 		expect(result.evaluation).toBe(0);
 	});
 
-	test("the result survives a JSON round trip", () => {
-		const result = searchRandomly(START, 5);
+	test("the analysis survives a JSON round trip", () => {
+		const result = analyzeRandomly(START, 5);
 		expect(JSON.parse(JSON.stringify(result))).toStrictEqual(result);
 	});
 
-	test("a drawn root is a leaf at search depth 0, though it has legal moves", () => {
+	test("a drawn root is a leaf at analysis depth 0, though it has legal moves", () => {
 		const bareKings = parsed("8/8/4k3/8/8/4K3/8/8 w - - 0 1");
-		const result = searchRandomly(bareKings, 1);
+		const result = analyzeRandomly(bareKings, 1);
 		expect(result.chosenMove).toBeNull();
-		expect(result.analysis.root.depth).toBe(0);
-		expect(result.analysis.root.children).toEqual([]);
+		expect(rootOf(result).depth).toBe(0);
+		expect(rootOf(result).children).toEqual([]);
 	});
 
-	test("an ongoing root is searched to depth 1 whatever the budget", () => {
+	test("an ongoing root is analyzed to depth 1 whatever the budget", () => {
 		for (const budgetMs of [1, 1e9]) {
-			const { analysis } = search(
+			const analysis = analyze(
 				START,
 				{ algorithm: "random", budgetMs, seed: 1 },
 				ticking(),
 			);
-			expect(analysis.root.depth).toBe(1);
+			expect(rootOf(analysis).depth).toBe(1);
 		}
 	});
 
 	test("never reads the clock", () => {
-		const result = search(START, randomly(1), {
+		const result = analyze(START, randomly(1), {
 			clock: () => {
 				throw new Error("read the clock");
 			},
@@ -126,7 +134,7 @@ describe("search with random", () => {
 
 	test("rejects a non-integer seed", () => {
 		expect(() =>
-			search(
+			analyze(
 				START,
 				{ algorithm: "random", budgetMs: 100, seed: 0.5 },
 				ticking(),

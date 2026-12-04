@@ -1,4 +1,4 @@
-import type { SearchDeps } from "../src/analysis.ts";
+import type { AnalyzeDeps } from "../src/analysis.ts";
 import { type Position, parsePosition } from "../src/position.ts";
 
 /** Test FENs are known good, so a rejection is a broken test, not a case to handle. */
@@ -20,9 +20,9 @@ export const STALEMATE = parsed("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1");
 
 /**
  * A fake clock that moves on 1 ms each time it is read. Minimax reads it once per node it visits, so a
- * budget of N ms lets a search visit about N nodes, the same on every machine.
+ * budget of N ms lets an analysis visit about N nodes, the same on every machine.
  */
-export function ticking(): SearchDeps {
+export function ticking(): AnalyzeDeps {
 	let now = 0;
 	return { clock: () => now++ };
 }

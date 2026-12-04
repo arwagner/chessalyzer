@@ -1,28 +1,33 @@
-import { parsePosition, type SearchResult } from "@chessalyzer/core";
+import { type Analysis, parsePosition } from "@chessalyzer/core";
 import { describe, expect, test } from "vitest";
-import { type FetchFn, runSearch } from "../src/searchClient.ts";
+import { type FetchFn, requestAnalysis } from "../src/analyzeClient.ts";
 
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 const parsedStart = parsePosition(START);
 if (!parsedStart.ok) throw new Error(parsedStart.error);
 
-const RESULT: SearchResult = {
-	chosenMove: "e4",
+const ANALYSIS: Analysis = {
+	chosenMove: null,
 	evaluation: 0,
-	analysis: {
-		root: {
-			id: 0,
-			fen: parsedStart.position,
-			move: null,
-			depth: 1,
-			entry: null,
-			exit: null,
+	iterations: [
+		{
+			finished: true,
+			chosenMove: null,
 			evaluation: 0,
-			pruned: false,
-			children: [],
+			root: {
+				id: 0,
+				fen: parsedStart.position,
+				move: null,
+				depth: 0,
+				entry: null,
+				exit: null,
+				evaluation: 0,
+				pruned: false,
+				children: [],
+			},
 		},
-	},
+	],
 };
 
 type Call = { url: string; init: Parameters<FetchFn>[1] };
@@ -48,17 +53,17 @@ function json(status: number, body: unknown): () => Promise<Response> {
 		});
 }
 
-describe("runSearch request", () => {
-	test("sends one QUERY to /api/search with a JSON body", async () => {
-		const { fetchFn, calls } = stubFetch(json(200, RESULT));
-		await runSearch(
+describe("requestAnalysis request", () => {
+	test("sends one QUERY to /api/analyze with a JSON body", async () => {
+		const { fetchFn, calls } = stubFetch(json(200, ANALYSIS));
+		await requestAnalysis(
 			{ fen: START, algorithm: "minimax", budgetMs: 200 },
 			fetchFn,
 		);
 
 		expect(calls).toHaveLength(1);
 		const [call] = calls;
-		expect(call?.url).toBe("/api/search");
+		expect(call?.url).toBe("/api/analyze");
 		expect(call?.init.method).toBe("QUERY");
 		expect(call?.init.headers["content-type"]).toBe("application/json");
 		expect(JSON.parse(call?.init.body ?? "")).toEqual({
@@ -69,8 +74,8 @@ describe("runSearch request", () => {
 	});
 
 	test("includes the seed when one is given", async () => {
-		const { fetchFn, calls } = stubFetch(json(200, RESULT));
-		await runSearch(
+		const { fetchFn, calls } = stubFetch(json(200, ANALYSIS));
+		await requestAnalysis(
 			{ fen: START, algorithm: "alphabeta", budgetMs: 300, seed: 42 },
 			fetchFn,
 		);
@@ -84,27 +89,27 @@ describe("runSearch request", () => {
 	});
 });
 
-describe("runSearch response", () => {
-	test("a 200 is parsed to the search result and the seed the server ran with", async () => {
-		const { fetchFn } = stubFetch(json(200, { ...RESULT, seed: 1234 }));
-		const outcome = await runSearch(
+describe("requestAnalysis response", () => {
+	test("a 200 is parsed to the analysis and the seed the server ran with", async () => {
+		const { fetchFn } = stubFetch(json(200, { ...ANALYSIS, seed: 1234 }));
+		const outcome = await requestAnalysis(
 			{ fen: START, algorithm: "random", budgetMs: 100 },
 			fetchFn,
 		);
 
 		expect(outcome).toEqual({
 			ok: true,
-			result: { ...RESULT, seed: 1234 },
+			analysis: ANALYSIS,
 			seed: 1234,
 		});
 	});
 
 	test.each([
-		["missing", RESULT],
-		["not a number", { ...RESULT, seed: "1234" }],
+		["missing", ANALYSIS],
+		["not a number", { ...ANALYSIS, seed: "1234" }],
 	])("a 200 whose seed is %s is a server error", async (_, body) => {
 		const { fetchFn } = stubFetch(json(200, body));
-		const outcome = await runSearch(
+		const outcome = await requestAnalysis(
 			{ fen: START, algorithm: "random", budgetMs: 100 },
 			fetchFn,
 		);
@@ -113,7 +118,7 @@ describe("runSearch response", () => {
 			ok: false,
 			error: {
 				kind: "server",
-				message: "server responded 200 without a search result",
+				message: "server responded 200 without an analysis",
 			},
 		});
 	});
@@ -122,7 +127,7 @@ describe("runSearch response", () => {
 		const { fetchFn } = stubFetch(
 			json(400, { error: "budgetMs must be from 1 to 5000, got 9000" }),
 		);
-		const outcome = await runSearch(
+		const outcome = await requestAnalysis(
 			{ fen: START, algorithm: "minimax", budgetMs: 9000 },
 			fetchFn,
 		);
@@ -138,7 +143,7 @@ describe("runSearch response", () => {
 
 	test("another failing status is a server error carrying its message", async () => {
 		const { fetchFn } = stubFetch(json(500, { error: "boom" }));
-		const outcome = await runSearch(
+		const outcome = await requestAnalysis(
 			{ fen: START, algorithm: "minimax", budgetMs: 100 },
 			fetchFn,
 		);
@@ -153,7 +158,7 @@ describe("runSearch response", () => {
 		const { fetchFn } = stubFetch(
 			async () => new Response("Bad Gateway", { status: 502 }),
 		);
-		const outcome = await runSearch(
+		const outcome = await requestAnalysis(
 			{ fen: START, algorithm: "minimax", budgetMs: 100 },
 			fetchFn,
 		);
@@ -164,11 +169,11 @@ describe("runSearch response", () => {
 		});
 	});
 
-	test("a 200 whose body is not a search result is a server error", async () => {
+	test("a 200 whose body is not an analysis is a server error", async () => {
 		const { fetchFn } = stubFetch(
 			async () => new Response("<html></html>", { status: 200 }),
 		);
-		const outcome = await runSearch(
+		const outcome = await requestAnalysis(
 			{ fen: START, algorithm: "minimax", budgetMs: 100 },
 			fetchFn,
 		);
@@ -177,7 +182,7 @@ describe("runSearch response", () => {
 			ok: false,
 			error: {
 				kind: "server",
-				message: "server responded 200 without a search result",
+				message: "server responded 200 without an analysis",
 			},
 		});
 	});
@@ -186,7 +191,7 @@ describe("runSearch response", () => {
 		const { fetchFn } = stubFetch(() =>
 			Promise.reject(new TypeError("fetch failed")),
 		);
-		const outcome = await runSearch(
+		const outcome = await requestAnalysis(
 			{ fen: START, algorithm: "minimax", budgetMs: 100 },
 			fetchFn,
 		);

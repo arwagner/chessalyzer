@@ -12,14 +12,14 @@ export const PIECE_VALUES = {
 
 /**
  * The magnitude of the mate evaluation: `staticEvaluation` gives +MATE_EVALUATION when White has mated and
- * -MATE_EVALUATION when Black has. Far beyond any material total, so that once a search adjusts it by the
+ * -MATE_EVALUATION when Black has. Far beyond any material total, so that once an engine adjusts it by the
  * ply of the mate, every mate still ranks above any material.
  */
 export const MATE_EVALUATION = 100_000;
 
 /**
  * Stands in for infinity in alpha/beta windows. `Infinity` serialises to `null` in JSON, which would
- * corrupt analyses sent to the UI; this finite bound is larger than any evaluation a search can return.
+ * corrupt analyses sent to the UI; this finite bound is larger than any evaluation an engine can give.
  */
 export const EVALUATION_BOUND = 1_000_000;
 
@@ -51,7 +51,7 @@ function material(position: Position): number {
 
 /**
  * `staticEvaluation` for a node `ply` half-moves below the root. Mate evaluations are pulled toward zero by
- * the ply of the mate, so a search prefers the faster of two mates (and, when being mated, the slower one).
+ * the ply of the mate, so an engine prefers the faster of two mates (and, when being mated, the slower one).
  */
 export function staticEvaluationAtPly(position: Position, ply: number): number {
 	const evaluation = staticEvaluation(position);

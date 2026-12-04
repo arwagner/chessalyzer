@@ -1,9 +1,9 @@
 export { DEFAULT_PORT, portFrom } from "./port.ts";
 export {
+	type AnalyzeRequest,
 	MAX_BUDGET_MS,
-	parseSearchRequest,
+	parseAnalyzeRequest,
 	type RequestResult,
-	type SearchRequest,
 } from "./request.ts";
 export {
 	createServer,
