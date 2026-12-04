@@ -1,4 +1,5 @@
 import type { Algorithm, Analysis } from "@chessalyzer/core";
+import { asRecord, errorMessage, type FetchFn, thrownMessage } from "./http.ts";
 
 export type AnalyzeRequest = {
 	/** Raw editor input: the server validates it and answers a bad FEN with a 400. */
@@ -9,16 +10,6 @@ export type AnalyzeRequest = {
 	/** Optional because only the random algorithm uses it; left out of the body when not given. */
 	readonly seed?: number;
 };
-
-/** The part of `fetch` this client uses, so a test can stand in for the network. */
-export type FetchFn = (
-	url: string,
-	init: {
-		readonly method: string;
-		readonly headers: Record<string, string>;
-		readonly body: string;
-	},
-) => Promise<Response>;
 
 export type AnalyzeError = {
 	/**
@@ -96,21 +87,6 @@ function isAnalysis(
 	);
 }
 
-function errorMessage(body: unknown): string | undefined {
-	const error = asRecord(body)?.error;
-	return typeof error === "string" ? error : undefined;
-}
-
-function asRecord(body: unknown): Record<string, unknown> | undefined {
-	return typeof body === "object" && body !== null
-		? (body as Record<string, unknown>)
-		: undefined;
-}
-
 function fail(kind: AnalyzeError["kind"], text: string): AnalyzeOutcome {
 	return { ok: false, error: { kind, message: text } };
-}
-
-function thrownMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }

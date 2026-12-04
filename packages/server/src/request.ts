@@ -65,6 +65,56 @@ export function parseAnalyzeRequest(text: string): RequestResult {
 	};
 }
 
+export const MAX_SUITE_NAME_LENGTH = 80;
+
+export type BodyResult<T> =
+	| { readonly ok: true; readonly value: T }
+	| { readonly ok: false; readonly error: string };
+
+/** A new suite's name, trimmed so " Tactics" and "Tactics" cannot become two suites. */
+export function parseSuiteBody(text: string): BodyResult<string> {
+	const body = jsonObject(text);
+	if (!body.ok) return body;
+	const { name } = body.value;
+	if (typeof name !== "string") return failBody("name must be a string");
+	const trimmed = name.trim();
+	if (trimmed.length === 0) return failBody("name must not be blank");
+	if (trimmed.length > MAX_SUITE_NAME_LENGTH) {
+		return failBody(
+			`name must be at most ${MAX_SUITE_NAME_LENGTH} characters, got ${trimmed.length}`,
+		);
+	}
+	return { ok: true, value: trimmed };
+}
+
+export function parseExemplarBody(text: string): BodyResult<Position> {
+	const body = jsonObject(text);
+	if (!body.ok) return body;
+	const { fen } = body.value;
+	if (typeof fen !== "string") return failBody("fen must be a string");
+	const parsed = parsePosition(fen);
+	return parsed.ok
+		? { ok: true, value: parsed.position }
+		: failBody(parsed.error);
+}
+
+function jsonObject(text: string): BodyResult<Record<string, unknown>> {
+	let body: unknown;
+	try {
+		body = JSON.parse(text);
+	} catch {
+		return failBody("request body is not valid JSON");
+	}
+	if (typeof body !== "object" || body === null || Array.isArray(body)) {
+		return failBody("request body must be a JSON object");
+	}
+	return { ok: true, value: body as Record<string, unknown> };
+}
+
+function failBody(error: string): { ok: false; error: string } {
+	return { ok: false, error };
+}
+
 function isAlgorithm(value: unknown): value is Algorithm {
 	return (IMPLEMENTED_ALGORITHMS as readonly unknown[]).includes(value);
 }

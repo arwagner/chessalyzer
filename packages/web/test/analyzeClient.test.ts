@@ -1,6 +1,7 @@
 import { type Analysis, parsePosition } from "@chessalyzer/core";
 import { describe, expect, test } from "vitest";
-import { type FetchFn, requestAnalysis } from "../src/analyzeClient.ts";
+import { requestAnalysis } from "../src/analyzeClient.ts";
+import type { FetchFn } from "../src/http.ts";
 
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 

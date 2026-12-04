@@ -5,8 +5,10 @@ import {
 	type Iteration,
 } from "@chessalyzer/core";
 import { type FormEvent, useState } from "react";
-import { type FetchFn, requestAnalysis } from "./analyzeClient.ts";
+import { AddToSuite } from "./AddToSuite.tsx";
+import { requestAnalysis } from "./analyzeClient.ts";
 import { Board } from "./Board.tsx";
+import type { FetchFn } from "./http.ts";
 import { IterationTree } from "./IterationTree.tsx";
 import {
 	type Expanded,
@@ -182,6 +184,7 @@ export function App({ fetchFn }: { readonly fetchFn: FetchFn }) {
 									</p>
 								)}
 							</form>
+							<AddToSuite fen={fen} fetchFn={fetchFn} />
 						</section>
 						<section id="analysis" className="panel">
 							<div className="panel-heading">

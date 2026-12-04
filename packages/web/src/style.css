@@ -110,6 +110,11 @@ select {
 .run:hover { background: #183a2d; }
 .run:disabled { background: #536e5f; cursor: progress; }
 .play { width: 0; height: 0; border-block: .32rem solid transparent; border-left: .52rem solid #d5e4b7; }
+.add-to-suite { border-top: 1px solid var(--line); }
+.secondary { min-height: 2.6rem; background: transparent; color: var(--green); border: 1.5px solid var(--green); border-radius: .4rem; font-weight: 600; }
+.secondary:hover:not(:disabled) { background: #e5ecdf; }
+.secondary:disabled { opacity: .55; cursor: not-allowed; }
+.suite-message { color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
 .error { color: #8f2d20; background: #fbefea; border-radius: .35rem; padding: .75rem; overflow-wrap: anywhere; }
 
 .empty-analysis { padding: 1.45rem; display: flex; align-items: center; gap: .9rem; color: var(--muted); line-height: 1.5; }

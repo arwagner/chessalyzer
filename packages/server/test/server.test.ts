@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { MAX_BUDGET_MS } from "../src/request.ts";
 import { type RunningServer, startServer } from "../src/server.ts";
+import { MAX_SUITES, openSuiteStore } from "../src/suites.ts";
 
 const MATE_IN_ONE = "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1";
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -26,7 +27,11 @@ let server: RunningServer;
 beforeEach(async () => {
 	server = await startServer({
 		port: 0,
-		deps: { newSeed: () => FIXED_SEED, clock: ticking() },
+		deps: {
+			newSeed: () => FIXED_SEED,
+			clock: ticking(),
+			suites: openSuiteStore(":memory:"),
+		},
 	});
 });
 
@@ -173,7 +178,11 @@ test("analyses measure their budget on the injected clock", async () => {
 	let now = 0;
 	const slow = await startServer({
 		port: 0,
-		deps: { newSeed: () => 1, clock: () => (now += 1000) },
+		deps: {
+			newSeed: () => 1,
+			clock: () => (now += 1000),
+			suites: openSuiteStore(":memory:"),
+		},
 	});
 	try {
 		const response = await fetch(new URL("/api/analyze", slow.url), {
@@ -210,6 +219,7 @@ test("an analysis that throws is a 500 with a JSON error, not a dropped connecti
 		deps: {
 			newSeed: () => 1,
 			clock: ticking(),
+			suites: openSuiteStore(":memory:"),
 			analyze: () => {
 				throw new Error("analysis exploded");
 			},
@@ -227,4 +237,125 @@ test("an analysis that throws is a 500 with a JSON error, not a dropped connecti
 	} finally {
 		await failing.close();
 	}
+});
+
+function send(method: string, path: string, body?: unknown): Promise<Response> {
+	return fetch(new URL(path, server.url), {
+		method,
+		headers: { "content-type": "application/json" },
+		...(body === undefined
+			? {}
+			: { body: typeof body === "string" ? body : JSON.stringify(body) }),
+	});
+}
+
+async function errorOf(response: Response): Promise<string> {
+	return ((await response.json()) as { error: string }).error;
+}
+
+describe("suites", () => {
+	test("GET /api/suites lists none at first", async () => {
+		const response = await send("GET", "/api/suites");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ suites: [] });
+	});
+
+	test("POST /api/suites creates a suite with a trimmed name, and it is listed", async () => {
+		const created = await send("POST", "/api/suites", { name: "  Tactics " });
+		expect(created.status).toBe(201);
+		expect(await created.json()).toEqual({
+			suite: { name: "Tactics", exemplarCount: 0 },
+		});
+		expect(await (await send("GET", "/api/suites")).json()).toEqual({
+			suites: [{ name: "Tactics", exemplarCount: 0 }],
+		});
+	});
+
+	test("a second suite with the same name is a 409", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		const again = await send("POST", "/api/suites", { name: "Tactics" });
+		expect(again.status).toBe(409);
+		expect(await errorOf(again)).toMatch(/Tactics/);
+	});
+
+	const badNames: ReadonlyArray<readonly [string, unknown]> = [
+		["a missing name", {}],
+		["a blank name", { name: "   " }],
+		["a name that is not a string", { name: 7 }],
+		["a name over 80 characters", { name: "x".repeat(81) }],
+		["malformed JSON", "{ nope"],
+	];
+	for (const [what, body] of badNames) {
+		test(`creating a suite with ${what} is a 400`, async () => {
+			const response = await send("POST", "/api/suites", body);
+			expect(response.status).toBe(400);
+			expect(await errorOf(response)).toBeTruthy();
+		});
+	}
+
+	test(`creating a suite past ${MAX_SUITES} is a 400`, async () => {
+		for (let i = 0; i < MAX_SUITES; i++) {
+			await send("POST", "/api/suites", { name: `Suite ${i}` });
+		}
+		const response = await send("POST", "/api/suites", { name: "One more" });
+		expect(response.status).toBe(400);
+		expect(await errorOf(response)).toMatch(/100/);
+	});
+
+	test("POST /api/suites/:name/exemplars adds the position and answers with the new count", async () => {
+		await send("POST", "/api/suites", { name: "Back rank" });
+		const added = await send("POST", "/api/suites/Back%20rank/exemplars", {
+			fen: MATE_IN_ONE,
+		});
+		expect(added.status).toBe(201);
+		expect(await added.json()).toEqual({
+			suite: { name: "Back rank", exemplarCount: 1 },
+		});
+	});
+
+	test("adding a position already in the suite is a 409", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		await send("POST", "/api/suites/Tactics/exemplars", { fen: START });
+		const again = await send("POST", "/api/suites/Tactics/exemplars", {
+			fen: START,
+		});
+		expect(again.status).toBe(409);
+		expect(await errorOf(again)).toMatch(/already/);
+	});
+
+	test("adding to a suite that does not exist is a 404", async () => {
+		const response = await send("POST", "/api/suites/Nope/exemplars", {
+			fen: START,
+		});
+		expect(response.status).toBe(404);
+		expect(await errorOf(response)).toMatch(/Nope/);
+	});
+
+	test("adding an invalid FEN is a 400", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		const response = await send("POST", "/api/suites/Tactics/exemplars", {
+			fen: "not a fen",
+		});
+		expect(response.status).toBe(400);
+		expect(await errorOf(response)).toMatch(/FEN/);
+	});
+
+	test("a malformed suite name in the path is a 400", async () => {
+		const response = await send("POST", "/api/suites/%E0%A4%A/exemplars", {
+			fen: START,
+		});
+		expect(response.status).toBe(400);
+	});
+
+	test.each([
+		["PUT", "/api/suites", "GET, POST"],
+		["GET", "/api/suites/Tactics/exemplars", "POST"],
+	])(
+		"%s %s is a 405 that names the allowed methods",
+		async (method, path, allow) => {
+			const response = await send(method, path);
+			expect(response.status).toBe(405);
+			expect(response.headers.get("allow")).toBe(allow);
+		},
+	);
 });

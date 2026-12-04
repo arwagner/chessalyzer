@@ -3,7 +3,7 @@
 	"version": "0.1.0",
 	"private": true,
 	"type": "module",
-	"description": "Node HTTP API that runs searches",
+	"description": "Node HTTP API that analyzes positions and keeps suites",
 	"exports": {
 		".": "./src/index.ts"
 	},

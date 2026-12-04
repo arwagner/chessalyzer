@@ -23,6 +23,10 @@ ENV NODE_ENV=production \
 RUN npm ci --omit=dev -w @chessalyzer/server -w @chessalyzer/core && npm cache clean --force
 COPY packages/core/src packages/core/src
 COPY packages/server/src packages/server/src
+# Suites live in a SQLite file here. Owned by node so a fresh volume mounted on it inherits that, and the
+# server, which runs as node, can write it.
+RUN mkdir /data && chown node:node /data
+ENV CHESSALYZER_DB=/data/chessalyzer.sqlite
 USER node
 EXPOSE 3001
 CMD ["node", "packages/server/src/main.ts"]

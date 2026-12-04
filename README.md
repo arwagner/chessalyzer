@@ -50,6 +50,19 @@ different depth on a slower or busier machine. `/api/search` is the same route u
 the deploy's health checks still call it. A bad body is a 400 with `{ "error": "..." }`, other methods are a 405.
 QUERY is the HTTP method for a safe, idempotent request with a body: `fetch(url, { method: "QUERY", body })`.
 
+Suites are kept in SQLite (Node's built-in `node:sqlite`) at `CHESSALYZER_DB`, by default
+`data/chessalyzer.sqlite` relative to where the server starts (so `packages/server/data/` under `npm run dev`;
+`data/` is gitignored). The image sets it to `/data/chessalyzer.sqlite`; mount a volume on `/data` to keep it.
+
+- `GET /api/suites` lists `{ suites: [{ name, exemplarCount }] }`, by name.
+- `POST /api/suites` with `{ name }` creates a suite (201). Names are trimmed, 1 to 80 characters, and unique
+  (409 otherwise); at most 100 suites.
+- `POST /api/suites/:name/exemplars` with `{ fen }` adds that position to the suite (201, with the suite's new
+  count). 404 for an unknown suite, 409 if the position (clocks included) is already in it; at most 1000 per
+  suite.
+
+There are no accounts: anyone who can reach the server can add suites and exemplars.
+
 ## Web
 
 `npm run dev` (see above) is the easy way to run the UI. To run it on its own, start the server (`npm start`)

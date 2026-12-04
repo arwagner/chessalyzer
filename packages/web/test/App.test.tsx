@@ -14,7 +14,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import { App, START_FEN } from "../src/App.tsx";
-import type { FetchFn } from "../src/analyzeClient.ts";
+import type { FetchFn } from "../src/http.ts";
 
 afterEach(cleanup);
 
@@ -96,7 +96,10 @@ describe("App", () => {
 	test("sends the form's values to the analyze client", async () => {
 		const bodies: unknown[] = [];
 		const fetchFn: FetchFn = async (url, init) => {
-			bodies.push({ url, body: JSON.parse(init.body) });
+			// The suite picker asks for the suites too; only the analysis request matters here.
+			if (url === "/api/analyze") {
+				bodies.push({ url, body: JSON.parse(init.body ?? "") });
+			}
 			return respond(200, { ...analyzed(MATE_IN_ONE), seed: 9 })(url, init);
 		};
 		render(<App fetchFn={fetchFn} />);
