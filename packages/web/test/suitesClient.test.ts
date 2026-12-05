@@ -1,6 +1,15 @@
 import { describe, expect, test } from "vitest";
 import type { FetchFn } from "../src/http.ts";
-import { addExemplar, createSuite, listSuites } from "../src/suitesClient.ts";
+import {
+	addExemplar,
+	createSuite,
+	deleteSuite,
+	describeExemplar,
+	getSuite,
+	listSuites,
+	removeExemplar,
+	renameSuite,
+} from "../src/suitesClient.ts";
 
 type Call = { url: string; method: string; body: unknown };
 
@@ -73,7 +82,7 @@ describe("addExemplar", () => {
 		const { fetchFn, calls } = stub(201, {
 			suite: { name: "Back rank", exemplarCount: 1 },
 		});
-		expect(await addExemplar("Back rank", FEN, fetchFn)).toEqual({
+		expect(await addExemplar("Back rank", { fen: FEN }, fetchFn)).toEqual({
 			ok: true,
 			value: { name: "Back rank", exemplarCount: 1 },
 		});
@@ -88,7 +97,7 @@ describe("addExemplar", () => {
 
 	test("a failing status without a message falls back to the status", async () => {
 		const fetchFn: FetchFn = async () => new Response("oops", { status: 502 });
-		expect(await addExemplar("Tactics", FEN, fetchFn)).toEqual({
+		expect(await addExemplar("Tactics", { fen: FEN }, fetchFn)).toEqual({
 			ok: false,
 			message: "server responded 502",
 		});
@@ -97,9 +106,119 @@ describe("addExemplar", () => {
 	test("a rejected fetch is an error with its message", async () => {
 		const fetchFn: FetchFn = () =>
 			Promise.reject(new TypeError("fetch failed"));
-		expect(await addExemplar("Tactics", FEN, fetchFn)).toEqual({
+		expect(await addExemplar("Tactics", { fen: FEN }, fetchFn)).toEqual({
 			ok: false,
 			message: "fetch failed",
+		});
+	});
+});
+
+describe("addExemplar with a description", () => {
+	test("sends the description along with the FEN", async () => {
+		const { fetchFn, calls } = stub(201, {
+			suite: { name: "Tactics", exemplarCount: 1 },
+		});
+		await addExemplar("Tactics", { fen: FEN, description: "Ra8#" }, fetchFn);
+		expect(calls[0]?.body).toEqual({ fen: FEN, description: "Ra8#" });
+	});
+});
+
+const FEN_PATH = encodeURIComponent(FEN);
+
+describe("getSuite", () => {
+	test("GETs the suite by its encoded name and gives back its exemplars", async () => {
+		const suite = {
+			name: "Back rank",
+			exemplars: [{ fen: FEN, description: null }],
+		};
+		const { fetchFn, calls } = stub(200, { suite });
+		expect(await getSuite("Back rank", fetchFn)).toEqual({
+			ok: true,
+			value: suite,
+		});
+		expect(calls).toEqual([
+			{ url: "/api/suites/Back%20rank", method: "GET", body: undefined },
+		]);
+	});
+
+	test("a body without exemplars is an error", async () => {
+		const { fetchFn } = stub(200, { suite: { name: "Tactics" } });
+		expect(await getSuite("Tactics", fetchFn)).toEqual({
+			ok: false,
+			message: "server responded without the suite",
+		});
+	});
+});
+
+describe("renameSuite", () => {
+	test("PATCHes the new name and gives back the renamed suite", async () => {
+		const renamed = { name: "Combinations", exemplarCount: 3 };
+		const { fetchFn, calls } = stub(200, { suite: renamed });
+		expect(await renameSuite("Tactics", "Combinations", fetchFn)).toEqual({
+			ok: true,
+			value: renamed,
+		});
+		expect(calls).toEqual([
+			{
+				url: "/api/suites/Tactics",
+				method: "PATCH",
+				body: { name: "Combinations" },
+			},
+		]);
+	});
+});
+
+describe("deleteSuite", () => {
+	test("DELETEs the suite", async () => {
+		const fetchFn: FetchFn = async (url, init) => {
+			expect([url, init.method]).toEqual(["/api/suites/Tactics", "DELETE"]);
+			return new Response(null, { status: 204 });
+		};
+		expect(await deleteSuite("Tactics", fetchFn)).toEqual({
+			ok: true,
+			value: undefined,
+		});
+	});
+
+	test("a refusal carries the server's message", async () => {
+		const { fetchFn } = stub(404, { error: "no suite named Tactics" });
+		expect(await deleteSuite("Tactics", fetchFn)).toEqual({
+			ok: false,
+			message: "no suite named Tactics",
+		});
+	});
+});
+
+describe("describeExemplar", () => {
+	test("PATCHes the description at the exemplar's encoded position", async () => {
+		const exemplar = { fen: FEN, description: "Ra8#" };
+		const { fetchFn, calls } = stub(200, { exemplar });
+		expect(await describeExemplar("Tactics", FEN, "Ra8#", fetchFn)).toEqual({
+			ok: true,
+			value: exemplar,
+		});
+		expect(calls).toEqual([
+			{
+				url: `/api/suites/Tactics/exemplars/${FEN_PATH}`,
+				method: "PATCH",
+				body: { description: "Ra8#" },
+			},
+		]);
+	});
+});
+
+describe("removeExemplar", () => {
+	test("DELETEs the exemplar at its encoded position", async () => {
+		const fetchFn: FetchFn = async (url, init) => {
+			expect([url, init.method]).toEqual([
+				`/api/suites/Tactics/exemplars/${FEN_PATH}`,
+				"DELETE",
+			]);
+			return new Response(null, { status: 204 });
+		};
+		expect(await removeExemplar("Tactics", FEN, fetchFn)).toEqual({
+			ok: true,
+			value: undefined,
 		});
 	});
 });

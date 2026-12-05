@@ -1,0 +1,47 @@
+import { describe, expect, test } from "vitest";
+import {
+	parseRoute,
+	SUITES_HREF,
+	suiteHref,
+	workspaceHref,
+} from "../src/routes.ts";
+
+const FEN = "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1";
+
+describe("parseRoute", () => {
+	test("/ is the workspace, with no position unless the query names one", () => {
+		expect(parseRoute("/")).toEqual({ page: "workspace", fen: null });
+		expect(parseRoute(workspaceHref(FEN))).toEqual({
+			page: "workspace",
+			fen: FEN,
+		});
+	});
+
+	test("/suites lists the suites, with or without a trailing slash", () => {
+		expect(parseRoute(SUITES_HREF)).toEqual({ page: "suites" });
+		expect(parseRoute("/suites/")).toEqual({ page: "suites" });
+	});
+
+	test("/suites/:name is one suite, its name decoded", () => {
+		expect(parseRoute(suiteHref("Back rank/2"))).toEqual({
+			page: "suite",
+			name: "Back rank/2",
+		});
+	});
+
+	test("anything else is not found, including a malformed suite name", () => {
+		expect(parseRoute("/nope")).toEqual({ page: "not-found" });
+		expect(parseRoute("/suites/a/b")).toEqual({ page: "not-found" });
+		expect(parseRoute("/suites/%E0%A4%A")).toEqual({ page: "not-found" });
+	});
+});
+
+describe("hrefs", () => {
+	test("encode what they carry", () => {
+		expect(workspaceHref()).toBe("/");
+		expect(workspaceHref(FEN)).toBe(
+			`/?fen=${encodeURIComponent(FEN).replaceAll("%20", "+")}`,
+		);
+		expect(suiteHref("Back rank")).toBe("/suites/Back%20rank");
+	});
+});

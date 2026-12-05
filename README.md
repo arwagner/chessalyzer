@@ -57,9 +57,18 @@ Suites are kept in SQLite (Node's built-in `node:sqlite`) at `CHESSALYZER_DB`, b
 - `GET /api/suites` lists `{ suites: [{ name, exemplarCount }] }`, by name.
 - `POST /api/suites` with `{ name }` creates a suite (201). Names are trimmed, 1 to 80 characters, and unique
   (409 otherwise); at most 100 suites.
-- `POST /api/suites/:name/exemplars` with `{ fen }` adds that position to the suite (201, with the suite's new
-  count). 404 for an unknown suite, 409 if the position (clocks included) is already in it; at most 1000 per
-  suite.
+- `GET /api/suites/:name` gives `{ suite: { name, exemplars: [{ fen, description }] } }`, exemplars in the
+  order they were added; `description` is `null` when there is none.
+- `PATCH /api/suites/:name` with `{ name }` renames the suite (same name rules; 409 if taken).
+- `DELETE /api/suites/:name` deletes the suite and its exemplars (204).
+- `POST /api/suites/:name/exemplars` with `{ fen, description? }` adds that position to the suite (201, with the
+  suite's new count). 404 for an unknown suite, 409 if the position (clocks included) is already in it; at most
+  1000 per suite. Descriptions are trimmed, at most 500 characters, and blank means none.
+- `PATCH /api/suites/:name/exemplars/:fen` with `{ description }` (a string, or `null` to clear it) sets the
+  exemplar's description; `DELETE` on the same path removes the exemplar (204). `:fen` is the position
+  URL-encoded into one segment (`encodeURIComponent`), slashes included.
+
+Unknown suites and exemplars are 404s.
 
 There are no accounts: anyone who can reach the server can add suites and exemplars.
 
@@ -68,6 +77,11 @@ There are no accounts: anyone who can reach the server can add suites and exempl
 `npm run dev` (see above) is the easy way to run the UI. To run it on its own, start the server (`npm start`)
 and then `npm run dev -w @chessalyzer/web`, which serves the UI on <http://localhost:5173> and forwards `/api`
 to `127.0.0.1:3001`.
+
+The UI has three pages: the workspace at `/` (`/?fen=<FEN>` opens it on that position), all suites at
+`/suites`, and one suite at `/suites/<name>`, where its exemplars can be described, opened in the workspace or
+removed, and the suite renamed or deleted. They are routed in the browser: Vite's dev server, and the `web`
+image's `packages/web/Caddyfile`, answer any other path with `index.html`.
 
 ## Deploy
 

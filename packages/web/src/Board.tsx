@@ -3,9 +3,7 @@ import { ChessPiece } from "./ChessPiece.tsx";
 
 /** A partial FEN can still preview its piece placement while the editor types. */
 export function Board({ fen }: { readonly fen: string }) {
-	const placement = boardSquares(fen);
-	const squares = placement ?? emptySquares();
-	const side = placement && fen.trim().split(/\s+/)[1];
+	const side = boardSquares(fen) && fen.trim().split(/\s+/)[1];
 	return (
 		<figure
 			id="position"
@@ -28,31 +26,7 @@ export function Board({ fen }: { readonly fen: string }) {
 						<span key={rank}>{rank}</span>
 					))}
 				</div>
-				<div className="squares">
-					{squares.flatMap((rank, row) =>
-						rank.map((piece, col) => {
-							const name = squareName(row, col);
-							return (
-								<div
-									className={
-										(row + col) % 2 === 0 ? "square light" : "square dark"
-									}
-									key={name}
-									title={name}
-								>
-									{piece && (
-										<>
-											<ChessPiece piece={piece} />
-											<span className="sr-only">
-												{name} {glyph(piece)}
-											</span>
-										</>
-									)}
-								</div>
-							);
-						}),
-					)}
-				</div>
+				<BoardSquares fen={fen} />
 				<div className="files coordinates" aria-hidden="true">
 					{Array.from("abcdefgh", (file) => (
 						<span key={file}>{file}</span>
@@ -64,5 +38,35 @@ export function Board({ fen }: { readonly fen: string }) {
 				<code>{fen}</code>
 			</div>
 		</figure>
+	);
+}
+
+/** Just the 64 squares and their pieces, without coordinates or captions: the board, or a thumbnail of it. */
+export function BoardSquares({ fen }: { readonly fen: string }) {
+	const squares = boardSquares(fen) ?? emptySquares();
+	return (
+		<div className="squares">
+			{squares.flatMap((rank, row) =>
+				rank.map((piece, col) => {
+					const name = squareName(row, col);
+					return (
+						<div
+							className={(row + col) % 2 === 0 ? "square light" : "square dark"}
+							key={name}
+							title={name}
+						>
+							{piece && (
+								<>
+									<ChessPiece piece={piece} />
+									<span className="sr-only">
+										{name} {glyph(piece)}
+									</span>
+								</>
+							)}
+						</div>
+					);
+				}),
+			)}
+		</div>
 	);
 }

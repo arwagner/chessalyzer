@@ -34,5 +34,6 @@ CMD ["node", "packages/server/src/main.ts"]
 # Pinned by digest, as above. To update, look up the new digest of caddy:2.
 FROM caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b AS web
 COPY --from=build /app/packages/web/dist /srv
+COPY packages/web/Caddyfile /etc/caddy/Caddyfile
 EXPOSE 8080
-CMD ["caddy", "file-server", "--root", "/srv", "--listen", ":8080"]
+CMD ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]

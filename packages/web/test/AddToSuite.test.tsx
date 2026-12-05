@@ -171,4 +171,42 @@ describe("AddToSuite", () => {
 			await screen.findByText("Added to Tactics (1 exemplar)."),
 		).toBeTruthy();
 	});
+
+	test("sends a description if one is written, then clears it for the next position", async () => {
+		const server = fakeServer(new Map([["Tactics", []]]));
+		const bodies: unknown[] = [];
+		const recording: FetchFn = (url, init) => {
+			if (init.method === "POST") bodies.push(JSON.parse(init.body ?? "{}"));
+			return server(url, init);
+		};
+		render(<AddToSuite fen={FEN} fetchFn={recording} />);
+		await loaded();
+
+		const description = screen.getByLabelText("Description (optional)");
+		fireEvent.change(description, { target: { value: "Ra8 mates" } });
+		add();
+
+		await screen.findByRole("status");
+		expect(bodies).toEqual([{ fen: FEN, description: "Ra8 mates" }]);
+		expect(description).toHaveProperty("value", "");
+	});
+
+	test("leaves the description out when the field is blank", async () => {
+		const server = fakeServer(new Map([["Tactics", []]]));
+		const bodies: unknown[] = [];
+		const recording: FetchFn = (url, init) => {
+			if (init.method === "POST") bodies.push(JSON.parse(init.body ?? "{}"));
+			return server(url, init);
+		};
+		render(<AddToSuite fen={FEN} fetchFn={recording} />);
+		await loaded();
+
+		fireEvent.change(screen.getByLabelText("Description (optional)"), {
+			target: { value: "   " },
+		});
+		add();
+
+		await screen.findByRole("status");
+		expect(bodies).toEqual([{ fen: FEN }]);
+	});
 });

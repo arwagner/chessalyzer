@@ -1,0 +1,7 @@
+# Serves the built UI. The site's pages (/suites, /suites/:name) exist only in the browser, so any path that is
+# not a built file gets index.html and the UI routes it.
+:8080 {
+	root * /srv
+	try_files {path} /index.html
+	file_server
+}

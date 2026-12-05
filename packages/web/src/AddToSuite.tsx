@@ -23,6 +23,7 @@ export function AddToSuite({ fen, fetchFn }: AddToSuiteProps) {
 	const [suites, setSuites] = useState<readonly SuiteSummary[] | null>(null);
 	const [choice, setChoice] = useState(NEW);
 	const [newName, setNewName] = useState("");
+	const [description, setDescription] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [message, setMessage] = useState<string | null>(null);
 
@@ -61,6 +62,7 @@ export function AddToSuite({ fen, fetchFn }: AddToSuiteProps) {
 		);
 		setChoice(optionValue(added.name));
 		setNewName("");
+		setDescription("");
 		const count = added.exemplarCount;
 		setMessage(
 			`Added to ${added.name} (${count} ${count === 1 ? "exemplar" : "exemplars"}).`,
@@ -69,10 +71,12 @@ export function AddToSuite({ fen, fetchFn }: AddToSuiteProps) {
 
 	/** `null` creates the suite named in the form first. */
 	async function addTo(suite: string | null) {
-		if (suite !== null) return addExemplar(suite, fen, fetchFn);
+		const trimmed = description.trim();
+		const exemplar = trimmed === "" ? { fen } : { fen, description: trimmed };
+		if (suite !== null) return addExemplar(suite, exemplar, fetchFn);
 		const created = await createSuite(newName.trim(), fetchFn);
 		if (!created.ok) return created;
-		return addExemplar(created.value.name, fen, fetchFn);
+		return addExemplar(created.value.name, exemplar, fetchFn);
 	}
 
 	return (
@@ -111,6 +115,16 @@ export function AddToSuite({ fen, fetchFn }: AddToSuiteProps) {
 						/>
 					</div>
 				)}
+			</div>
+			<div className="field">
+				<label htmlFor="exemplar-description">Description (optional)</label>
+				<input
+					id="exemplar-description"
+					value={description}
+					onChange={(e) => setDescription(e.target.value)}
+					maxLength={500}
+					placeholder="Why this position is in the suite"
+				/>
 			</div>
 			<button className="secondary" type="submit" disabled={!ready}>
 				{busy ? "Adding…" : "Add to suite"}
