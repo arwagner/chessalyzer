@@ -51,30 +51,48 @@ _Avoid_: user, builder, researcher
 ## Engines and analyzing
 
 **Engine**:
-A program an editor builds by composing components, then uses to analyze positions, to study how it behaves.
-_Avoid_: bot, AI, player
+An ordered list of components that an editor builds, then uses to analyze positions, to study how it behaves.
+Engines differ by which components they list, and in what order. Every engine analyzes the same way: it
+tries its rules on the current node, again and again, until none matches. An editor may change an engine's components; it
+stays the same engine, and earlier analyses by it are not kept in step.
+_Avoid_: bot, AI, player, algorithm
 
 **Component**:
-One composable building block of an engine. Engines differ by which components they combine. (Open: whether
-components split into kinds, such as steps and patterns, is not yet decided.)
+One entry in an engine's list. For now every component is a rule; other kinds may come later.
 _Avoid_: module, plugin, feature
 
-**Algorithm**:
-A named, well-known engine that an editor can start from and change, such as random, minimax or
-alpha-beta. Changing it gives a new engine, not a new algorithm.
-_Avoid_: preset, template
+**Rule**:
+A component made of one or more prerequisites and one or more analysis actions: when its prerequisites
+match the current node, its analysis actions change the analysis. Where several rules match, the first in
+the engine's list wins and the rest do nothing. When no rule matches, the analysis is done.
+_Avoid_: heuristic, strategy, step
+
+**Prerequisite**:
+What a rule matches against one node: something about its position, or about what the analysis holds there
+so far. Drawn from a fixed vocabulary, some taking settings: for example, depth is 0.
+_Avoid_: condition, trigger, guard
+
+**Analysis action**:
+A change a rule makes to the analysis when its prerequisites match, drawn from a fixed vocabulary, some
+taking settings: for example, evaluate statically. Some say which node becomes the current node next, so an
+engine's rules decide the order it looks at variations in.
+_Avoid_: effect, operation, step
+
+**Current node**:
+The node an engine's rules are tried on. An analysis starts with the root as its current node; analysis
+actions move it.
+_Avoid_: cursor, focus, selected node
 
 **Node**:
-A position reached while analyzing, by one move from its parent node. In an iteration, a node records its
+A position reached while analyzing, by one move from its parent node. In an analysis, a node records its
 position, the move that led to it, its depth, its window, its evaluation and whether it was pruned.
 _Avoid_: branch, vertex
 
 **Root**:
-The node an iteration starts from: the position being analyzed.
+The node an analysis starts from: the position being analyzed.
 
 **Leaf**:
-A node given its static evaluation instead of being expanded: at depth 0, or with any game status other
-than ongoing.
+A node given its static evaluation instead of being expanded.
 
 **Ply**:
 A node's distance from the root in half-moves. The root is ply 0.
@@ -84,53 +102,46 @@ _Avoid_: level, height
 The number of plies left to look ahead from a node. A node at depth 0 is a leaf.
 
 **Analysis depth**:
-The depth of the root of an analysis's deepest finished iteration: how far the engine looked
-ahead. Chosen by the engine, not given to it.
+The greatest ply of any evaluated node in an analysis: how far the engine looked ahead. Chosen by the
+engine, not given to it.
 _Avoid_: search depth
 
 **Analyze**:
 To run an engine on a position for a given analysis budget, producing an analysis. Deterministic given its
-inputs, the clock among them: the same position, engine, budget, seed and clock readings give the same
+inputs, the clock among them: the same position, engine, budget and clock readings give the same
 analysis.
 _Avoid_: search
 
-**Seed**:
-An integer an engine is given when analyzing so the analysis can be replayed exactly. Engines that make
-random choices, such as random, draw them from it; others ignore it.
-_Avoid_: random state
-
 **Analysis budget**:
 How long an engine is given to analyze a position, in time. The engine decides how deep to go within it,
-and must finish within it.
+and must finish within it. An analysis the budget runs out during is unfinished.
 _Avoid_: search budget, time limit, timeout, time control
 
 ## Analysis
 
 **Analysis**:
-Everything an engine produces when it analyzes a position: one or more iterations, in the order the
-engine made them. Only the last can be unfinished. The analysis's chosen move and evaluation are those of
-its deepest finished iteration. Replayable step by step in the UI.
+Everything an engine produces when it analyzes a position: the nodes it reached, and the iterations that
+reached them, in order. Replayable iteration by iteration in the UI.
 _Avoid_: search result, trace, log
 
 **Iteration**:
-One look ahead from the root to a fixed depth, within an analysis. Engines that deepen make one iteration
-per depth, from depth 0 upwards. An iteration has its own chosen move (the move the engine would play at the
-root), root evaluation, variations and assertions.
-_Avoid_: pass, step, analysis step, round, best move
+One time round an engine's loop: its rules are tried on the current node, and the first that matches
+changes the analysis. The last iteration of a finished analysis is the one where no rule matches.
+_Avoid_: pass, step, analysis step, round
 
-**Unfinished iteration**:
-An iteration the analysis budget ran out during. It keeps the variations and assertions it reached, but has
-no chosen move and no root evaluation.
-_Avoid_: partial, aborted, incomplete iteration
+**Chosen move**:
+The move an analysis plays from its root, chosen by an analysis action. An analysis has none unless one of
+its rules chose one.
+_Avoid_: best move, result
 
 **Variation**:
-A line of moves in an iteration, from the root down to a node. An iteration's variations branch off one
+A line of moves in an analysis, from the root down to a node. An analysis's variations branch off one
 another where they share a starting sequence. There is not always a single best variation.
 _Avoid_: line, branch, path, principal variation, PV
 
 **Assertion**:
 A claim about a subject in a specific position, made by one of an engine's components while analyzing,
-recorded in the iteration along with the component that made it. For example, that the bishop on f3 is
+recorded in the analysis along with the rule that made it. For example, that the bishop on f3 is
 bad, or that a transposition table has seen the position before.
 _Avoid_: event, finding, note
 
@@ -143,8 +154,8 @@ What an assertion is about, within its position: a piece, a square, a move, or t
 _Avoid_: target, object
 
 **Window**:
-The alpha/beta bounds at a node, recorded both on entry and on exit. Minimax has no window to narrow, so its
-nodes record none.
+The alpha/beta bounds at a node, recorded both on entry and on exit. An engine that narrows no window
+records none.
 
 **Pruned node**:
 A node skipped after a cutoff. It is present in the analysis so the UI can show it, but it was never
@@ -180,10 +191,7 @@ One thing an exemplar requires an engine's analysis of its position to contain o
 the analysis includes the variation Bxf7 Kxf7 d4, that it chooses the move Bxf7, or that it asserts the
 bishop on f3 is bad in a given position. A variation counts as included only if none of its nodes was
 pruned; it may continue past the moves the check names. Checks only say what must be there, never what must
-not. Each check says which iterations it looks
-at: either every iteration, passing if any one of them contains what it requires, or one specific iteration,
-failing if the analysis does not have that iteration. A specific iteration is named either by its depth or
-relatively, as the deepest finished iteration or the last iteration.
+not. A check looks at the analysis as its last iteration left it.
 _Avoid_: test, expectation, criterion
 
 **Suite**:
