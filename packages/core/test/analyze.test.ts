@@ -6,7 +6,7 @@ import {
 	stateAfter,
 	visitedNodeCount,
 } from "../src/analysis.ts";
-import { analyze, MAX_ITERATIONS } from "../src/analyze.ts";
+import { analyze, createStepper, MAX_ITERATIONS } from "../src/analyze.ts";
 import { type Engine, MINIMAX, type Rule } from "../src/engine.ts";
 import { MATE_EVALUATION } from "../src/evaluate.ts";
 import { parsed, STALEMATE, ticking } from "./fixtures.ts";
@@ -188,5 +188,38 @@ describe("counting", () => {
 		expect(visitedNodeCount(analysis.root)).toBe(count);
 		expect(analysisDepth(analysis.root)).toBe(3);
 		expect(analysisDepth(run([]).root)).toBeNull();
+	});
+});
+
+describe("createStepper", () => {
+	test("stepping until done gives the analysis analyze gives", () => {
+		const stepper = createStepper(ROOK_ENDING, MINIMAX);
+		while (stepper.step() !== null) {
+			// Each step is one iteration.
+		}
+		expect(stepper.analysis()).toEqual(run(MINIMAX, ROOK_ENDING));
+	});
+
+	test("peek names the rule the next step acts by, and steps one iteration at a time", () => {
+		const stepper = createStepper(MATE_IN_ONE, MINIMAX);
+		expect(stepper.peek()).toBe(0);
+		expect(stepper.step()).toEqual({
+			node: 0,
+			rule: 0,
+			changes: [{ kind: "depth", node: 0, depth: 3 }],
+		});
+		expect(stepper.count()).toBe(1);
+		// Not evaluated and no children: expand.
+		expect(stepper.peek()).toBe(3);
+		expect(stepper.analysis().finished).toBe(false);
+	});
+
+	test("once done it takes no more steps", () => {
+		const stepper = createStepper(MATE_IN_ONE, []);
+		expect(stepper.peek()).toBeNull();
+		expect(stepper.step()).toEqual({ node: 0, rule: null, changes: [] });
+		expect(stepper.done()).toBe(true);
+		expect(stepper.step()).toBeNull();
+		expect(stepper.count()).toBe(1);
 	});
 });

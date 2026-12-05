@@ -48,6 +48,35 @@ export function analyze(
 		throw new RangeError(`budgetMs must be a positive number, got ${budgetMs}`);
 	}
 	const start = deps.clock();
+	const stepper = createStepper(position, engine);
+	while (
+		!stepper.done() &&
+		stepper.count() < MAX_ITERATIONS &&
+		deps.clock() - start < budgetMs
+	) {
+		stepper.step();
+	}
+	return stepper.analysis();
+}
+
+/** The engine's loop, one iteration at a time, for an editor to step through. */
+export type Stepper = {
+	/** Runs the next iteration and gives it back; null once the analysis is done. */
+	readonly step: () => Iteration | null;
+	/** The rule the next iteration would act by, by its place in the engine; null when none matches. */
+	readonly peek: () => number | null;
+	/** True once an iteration found no rule matching. */
+	readonly done: () => boolean;
+	readonly count: () => number;
+	/** The analysis so far: finished once done. */
+	readonly analysis: () => Analysis;
+};
+
+/**
+ * The loop with no budget: the caller decides when to step. Analyzing is this, stepped until done or out of
+ * time, so stepping through an engine and analyzing with it always agree.
+ */
+export function createStepper(position: Position, engine: Engine): Stepper {
 	let nextId = 0;
 	const node = (
 		fen: Position,
@@ -160,32 +189,43 @@ export function analyze(
 		changes.push({ kind: "evaluation", node: current.id, evaluation });
 	};
 
-	for (;;) {
-		if (
-			iterations.length >= MAX_ITERATIONS ||
-			deps.clock() - start >= budgetMs
-		) {
-			break;
-		}
-		const tried = current;
-		const rule = engine.findIndex((r) => r.prerequisites.every(matches));
-		const changes: Change[] = [];
-		const found = engine[rule];
-		if (found === undefined) {
-			iterations.push({ node: tried.id, rule: null, changes });
-			finished = true;
-			break;
-		}
-		for (const a of found.actions) act(a, changes);
-		iterations.push({ node: tried.id, rule, changes });
-	}
+	const matching = (): number =>
+		engine.findIndex((r) => r.prerequisites.every(matches));
 
 	return {
-		root: freeze(root),
-		iterations,
-		finished,
-		chosenMove,
-		evaluation: root.evaluation,
+		step() {
+			if (finished) return null;
+			const tried = current;
+			const rule = matching();
+			const changes: Change[] = [];
+			const found = engine[rule];
+			if (found === undefined) {
+				finished = true;
+			} else {
+				for (const a of found.actions) act(a, changes);
+			}
+			const iteration = {
+				node: tried.id,
+				rule: found === undefined ? null : rule,
+				changes,
+			};
+			iterations.push(iteration);
+			return iteration;
+		},
+		peek() {
+			if (finished) return null;
+			const rule = matching();
+			return rule < 0 ? null : rule;
+		},
+		done: () => finished,
+		count: () => iterations.length,
+		analysis: () => ({
+			root: freeze(root),
+			iterations: [...iterations],
+			finished,
+			chosenMove,
+			evaluation: root.evaluation,
+		}),
 	};
 }
 

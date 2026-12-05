@@ -11,11 +11,17 @@ export {
 	stateAfter,
 	visitedNodeCount,
 } from "./analysis.ts";
-export { analyze, MAX_ITERATIONS } from "./analyze.ts";
+export {
+	analyze,
+	createStepper,
+	MAX_ITERATIONS,
+	type Stepper,
+} from "./analyze.ts";
 export {
 	type Check,
 	type CheckResult,
 	checkKey,
+	checkPasses,
 	MAX_VARIATION_LENGTH,
 	parseCheck,
 } from "./check.ts";
