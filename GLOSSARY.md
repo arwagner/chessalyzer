@@ -170,9 +170,11 @@ engine must see to pass it. Optional, and not part of what an engine is judged o
 _Avoid_: note, name, label, comment
 
 **Check**:
-One thing an exemplar requires an engine's analysis of its position to contain. For example, that the
-analysis includes the variation Bxf7 Kxf7 d4, or that it asserts the bishop on f3 is bad in a given
-position. Checks only say what must be there, never what must not. Each check says which iterations it looks
+One thing an exemplar requires an engine's analysis of its position to contain or choose. For example, that
+the analysis includes the variation Bxf7 Kxf7 d4, that it chooses the move Bxf7, or that it asserts the
+bishop on f3 is bad in a given position. A variation counts as included only if none of its nodes was
+pruned; it may continue past the moves the check names. Checks only say what must be there, never what must
+not. Each check says which iterations it looks
 at: either every iteration, passing if any one of them contains what it requires, or one specific iteration,
 failing if the analysis does not have that iteration. A specific iteration is named either by its depth or
 relatively, as the deepest finished iteration or the last iteration.
