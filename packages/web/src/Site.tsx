@@ -29,12 +29,12 @@ export function Site({ fetchFn, navigation, confirm }: SiteProps) {
 				// Keyed by the address, so opening another exemplar starts the workspace afresh on it.
 				<App key={href} fetchFn={fetchFn} initialFen={route.fen ?? START_FEN} />
 			) : route.page === "suites" ? (
-				<SuitesPage fetchFn={fetchFn} />
+				<SuitesPage fetchFn={fetchFn} confirm={confirm} />
 			) : route.page === "exemplar" ? (
 				<ExemplarPage
 					key={href}
 					suite={route.suite}
-					fen={route.fen}
+					number={route.number}
 					fetchFn={fetchFn}
 					confirm={confirm}
 				/>

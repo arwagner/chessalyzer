@@ -3,6 +3,7 @@ import { ExemplarCard } from "./ExemplarCard.tsx";
 import type { FetchFn } from "./http.ts";
 import { Link, useNavigation } from "./navigation.tsx";
 import { SUITES_HREF, suiteHref, workspaceHref } from "./routes.ts";
+import { confirmDeletion } from "./SuitesPage.tsx";
 import {
 	deleteSuite,
 	type Exemplar,
@@ -88,8 +89,7 @@ export function SuitePage({ name, fetchFn, confirm }: SuitePageProps) {
 	}
 
 	async function remove(): Promise<void> {
-		const exemplars = `${count} ${count === 1 ? "exemplar" : "exemplars"}`;
-		if (!confirm(`Delete ${name} and its ${exemplars}?`)) return;
+		if (!confirmDeletion(name, count, confirm)) return;
 		setBusy(true);
 		const deleted = await deleteSuite(name, fetchFn);
 		setBusy(false);
@@ -172,24 +172,21 @@ export function SuitePage({ name, fetchFn, confirm }: SuitePageProps) {
 				</p>
 			) : (
 				<ul className="exemplar-grid" aria-label="Exemplars">
-					{suite.exemplars.map((exemplar, i) => (
+					{suite.exemplars.map((exemplar) => (
 						<ExemplarCard
-							key={exemplar.fen}
-							label={`Exemplar ${i + 1}`}
+							key={exemplar.number}
 							suite={name}
 							exemplar={exemplar}
 							fetchFn={fetchFn}
 							confirm={confirm}
-							onDescribed={(description) =>
+							onEdited={(edited) =>
 								updateExemplars((all) =>
-									all.map((e) =>
-										e.fen === exemplar.fen ? { ...e, description } : e,
-									),
+									all.map((e) => (e.number === edited.number ? edited : e)),
 								)
 							}
 							onRemoved={() =>
 								updateExemplars((all) =>
-									all.filter((e) => e.fen !== exemplar.fen),
+									all.filter((e) => e.number !== exemplar.number),
 								)
 							}
 						/>

@@ -57,22 +57,26 @@ Suites are kept in SQLite (Node's built-in `node:sqlite`) at `CHESSALYZER_DB`, b
 - `GET /api/suites` lists `{ suites: [{ name, exemplarCount }] }`, by name.
 - `POST /api/suites` with `{ name }` creates a suite (201). Names are trimmed, 1 to 80 characters, and unique
   (409 otherwise); at most 100 suites.
-- `GET /api/suites/:name` gives `{ suite: { name, exemplars: [{ fen, description, checks }] } }`, exemplars and
-  their checks in the order they were added; `description` is `null` when there is none.
+- `GET /api/suites/:name` gives `{ suite: { name, exemplars: [{ number, fen, description, checks }] } }`,
+  exemplars by number and their checks in the order they were added; `description` is `null` when there is
+  none.
 - `PATCH /api/suites/:name` with `{ name }` renames the suite (same name rules; 409 if taken).
 - `DELETE /api/suites/:name` deletes the suite and its exemplars (204).
-- `POST /api/suites/:name/exemplars` with `{ fen, description? }` adds that position to the suite (201, with the
-  suite's new count). 404 for an unknown suite, 409 if the position (clocks included) is already in it; at most
-  1000 per suite. Descriptions are trimmed, at most 500 characters, and blank means none.
-- `PATCH /api/suites/:name/exemplars/:fen` with `{ description }` (a string, or `null` to clear it) sets the
-  exemplar's description; `DELETE` on the same path removes the exemplar (204). `:fen` is the position
-  URL-encoded into one segment (`encodeURIComponent`), slashes included.
-- `POST /api/suites/:name/exemplars/:fen/checks` adds a check to the exemplar (201, `{ check }` with its `id`).
-  A check is `{ kind: "variation", moves: [SAN, ...], iterations }` or
+- `POST /api/suites/:name/exemplars` with `{ fen, description? }` adds that position to the suite (201, with its
+  `number` and the suite's new count). 404 for an unknown suite, 409 if the position (clocks included) is
+  already in it; at most 1000 per suite. Descriptions are trimmed, at most 500 characters, and blank means
+  none.
+- An exemplar is addressed by its exemplar number, `/api/suites/:name/exemplars/:number`: 1 for the first one
+  added to the suite, then one more than any before, never reused. `PATCH` with `{ fen?, description? }` (at
+  least one; `description: null` clears it) changes it and gives back `{ exemplar }`; a new position must not
+  already be in the suite (409), and checks stay as they were. `DELETE` removes it (204).
+- `POST /api/suites/:name/exemplars/:number/checks` adds a check to the exemplar (201, `{ check }` with its
+  `id`). A check is `{ kind: "variation", moves: [SAN, ...], iterations }` or
   `{ kind: "chosen-move", move: SAN, iterations }`, where `iterations` is `"every"`, `"deepest-finished"`,
   `"last"` or `{ depth }` (0 to 99). Moves must be legal in turn from the exemplar's position and are kept as
   normalized SAN (`Ra8` becomes `Ra8#`); a variation has 1 to 40 moves. 409 for a check the exemplar already
-  has; at most 50 per exemplar. `DELETE .../checks/:id` removes one (204).
+  has; at most 50 per exemplar. `PATCH .../checks/:id` with a check replaces that one under the same rules,
+  keeping its id (200, `{ check }`), and `DELETE .../checks/:id` removes one (204).
 
 Unknown suites and exemplars are 404s.
 
@@ -86,8 +90,10 @@ to `127.0.0.1:3001`.
 
 The UI has four pages: the workspace at `/` (`/?fen=<FEN>` opens it on that position), all suites at
 `/suites`, one suite at `/suites/<name>`, where its exemplars can be described, opened in the workspace or
-removed, and the suite renamed or deleted, and one exemplar at `/suites/<name>/exemplars/<FEN>`, where checks
-are added by playing their moves on the board. They are routed in the browser: Vite's dev server, and the `web`
+removed, and the suite renamed or deleted, and one exemplar at `/suites/<name>/<number>`. The
+workspace and exemplar boards are set up by dragging pieces around, onto them from a tray and off them; on
+the exemplar page each legal position is saved as soon as it is set up, and a check is written or edited by
+playing its moves on the board. They are routed in the browser: Vite's dev server, and the `web`
 image's `packages/web/Caddyfile`, answer any other path with `index.html`.
 
 ## Deploy

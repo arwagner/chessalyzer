@@ -4,7 +4,18 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import { BoardSquares } from "../src/Board.tsx";
 
-afterEach(cleanup);
+const original = document.elementFromPoint;
+afterEach(() => {
+	cleanup();
+	document.elementFromPoint = original;
+});
+
+/** Picks up the piece on `from` and lets go over `to`. */
+function drag(from: string, to: Element): void {
+	document.elementFromPoint = () => to;
+	fireEvent.pointerDown(square(from), { button: 0 });
+	fireEvent.pointerUp(window);
+}
 
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const PROMOTING = "8/P6k/8/8/8/8/8/K7 w - - 0 1";
@@ -90,5 +101,26 @@ describe("BoardSquares", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Cancel promotion" }));
 		expect(screen.queryByRole("button", { name: "Queen" })).toBeNull();
 		expect(played).toEqual([]);
+	});
+
+	test("dragging a piece to a square it can go to plays the move", () => {
+		const played = playable("3k4/r6R/8/8/8/8/3K4/8 w - - 0 1");
+		drag("h7", square("a7"));
+		expect(played).toEqual(["Rxa7"]);
+	});
+
+	test("dropping a piece where it cannot go, or off the board, plays nothing", () => {
+		const played = playable(START);
+		drag("g1", square("g3"));
+		drag("g1", document.body);
+		drag("e7", square("e5"));
+		expect(played).toEqual([]);
+	});
+
+	test("dragging a pawn to promote asks which piece", () => {
+		const played = playable(PROMOTING);
+		drag("a7", square("a8"));
+		fireEvent.click(screen.getByRole("button", { name: "Rook" }));
+		expect(played).toEqual(["a8=R"]);
 	});
 });

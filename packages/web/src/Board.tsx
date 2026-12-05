@@ -1,10 +1,21 @@
 import type { BoardMove } from "@chessalyzer/core";
-import { useState } from "react";
+import { type PointerEvent, useEffect, useRef, useState } from "react";
+import { EditorControls, useBoardDrag } from "./BoardEditor.tsx";
 import { boardSquares, emptySquares, glyph, squareName } from "./board.ts";
 import { ChessPiece } from "./ChessPiece.tsx";
 
-/** A partial FEN can still preview its piece placement while the editor types. */
-export function Board({ fen }: { readonly fen: string }) {
+/**
+ * A partial FEN can still preview its piece placement while the editor types. Given `onEdit`, the pieces can
+ * be dragged around, onto and off the board, each change handed over as a new FEN.
+ */
+export function Board({
+	fen,
+	onEdit,
+}: {
+	readonly fen: string;
+	readonly onEdit?: (fen: string) => void;
+}) {
+	const drag = useBoardDrag(fen, onEdit ?? (() => {}));
 	const side = boardSquares(fen) && fen.trim().split(/\s+/)[1];
 	return (
 		<figure
@@ -28,13 +39,26 @@ export function Board({ fen }: { readonly fen: string }) {
 						<span key={rank}>{rank}</span>
 					))}
 				</div>
-				<BoardSquares fen={fen} />
+				<div className="squares-holder" ref={drag.boardRef}>
+					<BoardSquares
+						fen={fen}
+						onPiecePointerDown={onEdit && drag.onPiecePointerDown}
+					/>
+				</div>
 				<div className="files coordinates" aria-hidden="true">
 					{Array.from("abcdefgh", (file) => (
 						<span key={file}>{file}</span>
 					))}
 				</div>
 			</div>
+			{onEdit && (
+				<EditorControls
+					fen={fen}
+					onChange={onEdit}
+					onTrayPointerDown={drag.onTrayPointerDown}
+				/>
+			)}
+			{drag.ghost}
 			<div className="fen-caption">
 				<span>Displayed FEN</span>
 				<code>{fen}</code>
@@ -58,14 +82,22 @@ const PROMOTIONS = [
 
 /**
  * Just the 64 squares and their pieces, without coordinates or captions: the board, or a thumbnail of it.
- * Given `play`, the editor moves pieces by clicking a piece, then one of the squares it can go to.
+ * Given `play`, the editor moves a piece by clicking it, then one of the squares it can go to, or by dragging
+ * it there.
  */
 export function BoardSquares({
 	fen,
 	play,
+	onPiecePointerDown,
 }: {
 	readonly fen: string;
 	readonly play?: BoardPlay;
+	/** Makes the pieces draggable, for a board the editor sets up by hand. */
+	readonly onPiecePointerDown?: (
+		square: string,
+		piece: string,
+		event: PointerEvent<HTMLElement>,
+	) => void;
 }) {
 	const squares = boardSquares(fen) ?? emptySquares();
 	const [selected, setSelected] = useState<string | null>(null);
@@ -75,6 +107,59 @@ export function BoardSquares({
 	const targets = new Set(
 		moves.filter((m) => m.from === selected).map((m) => m.to),
 	);
+	const squaresRef = useRef<HTMLDivElement>(null);
+	const [dragging, setDragging] = useState<{
+		readonly from: string;
+		readonly piece: string;
+		readonly x: number;
+		readonly y: number;
+	} | null>(null);
+	const dragRef = useRef<typeof dragging>(null);
+	// The window listeners outlive renders, so they read the latest move and handler through a ref.
+	const land = useRef((_from: string, _to: string) => {});
+	land.current = (from, to) => {
+		const landing = moves.filter((m) => m.from === from && m.to === to);
+		const [only] = landing;
+		if (only === undefined) return;
+		if (landing.length === 1) choose(only);
+		else {
+			setSelected(from);
+			setPromoting(landing);
+		}
+	};
+	const isDragging = dragging !== null;
+
+	useEffect(() => {
+		if (!isDragging) return;
+		function move(event: globalThis.PointerEvent): void {
+			const current = dragRef.current;
+			if (current === null) return;
+			dragRef.current = { ...current, x: event.clientX, y: event.clientY };
+			setDragging(dragRef.current);
+		}
+		function drop(event: globalThis.PointerEvent): void {
+			const current = dragRef.current;
+			dragRef.current = null;
+			setDragging(null);
+			// A drop back on its own square is a click, left to the click handler to select the piece.
+			const to = squareUnder(squaresRef.current, event);
+			if (current !== null && to !== null && to !== current.from) {
+				land.current(current.from, to);
+			}
+		}
+		function cancel(): void {
+			dragRef.current = null;
+			setDragging(null);
+		}
+		window.addEventListener("pointermove", move);
+		window.addEventListener("pointerup", drop);
+		window.addEventListener("pointercancel", cancel);
+		return () => {
+			window.removeEventListener("pointermove", move);
+			window.removeEventListener("pointerup", drop);
+			window.removeEventListener("pointercancel", cancel);
+		};
+	}, [isDragging]);
 
 	function choose(move: BoardMove): void {
 		setSelected(null);
@@ -84,10 +169,7 @@ export function BoardSquares({
 
 	function click(name: string): void {
 		if (selected !== null && targets.has(name)) {
-			const landing = moves.filter((m) => m.from === selected && m.to === name);
-			const [only] = landing;
-			if (landing.length === 1 && only !== undefined) choose(only);
-			else setPromoting(landing);
+			land.current(selected, name);
 			return;
 		}
 		const movable = moves.some((m) => m.from === name);
@@ -95,7 +177,7 @@ export function BoardSquares({
 	}
 
 	return (
-		<div className="squares">
+		<div className="squares" ref={squaresRef}>
 			{squares.flatMap((rank, row) =>
 				rank.map((piece, col) => {
 					const name = squareName(row, col);
@@ -110,7 +192,21 @@ export function BoardSquares({
 						</>
 					);
 					return play === undefined ? (
-						<div className={className} key={name} title={name}>
+						<div
+							className={
+								piece && onPiecePointerDown
+									? `${className} draggable`
+									: className
+							}
+							key={name}
+							title={name}
+							data-square={name}
+							onPointerDown={
+								piece && onPiecePointerDown
+									? (event) => onPiecePointerDown(name, piece, event)
+									: undefined
+							}
+						>
 							{piece && contents}
 						</div>
 					) : (
@@ -118,9 +214,24 @@ export function BoardSquares({
 							type="button"
 							className={className}
 							key={name}
+							data-square={name}
 							aria-pressed={name === selected}
 							data-target={targets.has(name) ? "true" : undefined}
+							data-lifted={dragging?.from === name ? "true" : undefined}
 							onClick={() => click(name)}
+							onPointerDown={(event) => {
+								if (event.button !== 0 || piece === null) return;
+								if (!moves.some((m) => m.from === name)) return;
+								// Stops the browser selecting text or dragging an image instead.
+								event.preventDefault();
+								dragRef.current = {
+									from: name,
+									piece,
+									x: event.clientX,
+									y: event.clientY,
+								};
+								setDragging(dragRef.current);
+							}}
 						>
 							{contents}
 						</button>
@@ -153,6 +264,27 @@ export function BoardSquares({
 					</button>
 				</fieldset>
 			)}
+			{dragging && (
+				<div
+					className="drag-ghost"
+					aria-hidden="true"
+					style={{ left: dragging.x, top: dragging.y }}
+				>
+					<ChessPiece piece={dragging.piece} />
+				</div>
+			)}
 		</div>
 	);
+}
+
+/** The square under the pointer on this board, or null when it is off it. */
+export function squareUnder(
+	board: HTMLElement | null,
+	event: { readonly clientX: number; readonly clientY: number },
+): string | null {
+	const under = document.elementFromPoint(event.clientX, event.clientY);
+	const square = under?.closest<HTMLElement>("[data-square]");
+	return square && board?.contains(square)
+		? (square.dataset.square ?? null)
+		: null;
 }

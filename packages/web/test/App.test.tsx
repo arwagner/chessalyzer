@@ -84,13 +84,15 @@ describe("App", () => {
 
 	test("labels the side to move as the position preview changes", () => {
 		render(<App fetchFn={respond(500, {})} />);
-		expect(within(board()).getByText("White to move")).toBeTruthy();
+		// The caption's label, not the editor's switch beneath the board.
+		const caption = { selector: ".side" };
+		expect(within(board()).getByText("White to move", caption)).toBeTruthy();
 		fireEvent.change(screen.getByLabelText("FEN"), {
 			target: { value: START_FEN.replace(" w ", " b ") },
 		});
-		expect(within(board()).getByText("Black to move")).toBeTruthy();
+		expect(within(board()).getByText("Black to move", caption)).toBeTruthy();
 		fireEvent.change(screen.getByLabelText("FEN"), { target: { value: "?" } });
-		expect(within(board()).queryByText(/to move/)).toBeNull();
+		expect(within(board()).queryByText(/to move/, caption)).toBeNull();
 	});
 
 	test("sends the form's values to the analyze client", async () => {
@@ -238,5 +240,32 @@ describe("App", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
 
 		expect((await screen.findByRole("alert")).textContent).toBe("fetch failed");
+	});
+
+	test("dragging a piece on the board edits the FEN field", () => {
+		render(<App fetchFn={respond(500, {})} />);
+		const target = board().querySelector('[data-square="f3"]');
+		const source = board().querySelector('[data-square="g1"]');
+		if (target === null || source === null) throw new Error("no squares");
+		const original = document.elementFromPoint;
+		document.elementFromPoint = () => target;
+		try {
+			fireEvent.pointerDown(source, { button: 0 });
+			fireEvent.pointerUp(window);
+		} finally {
+			document.elementFromPoint = original;
+		}
+		const edited = "rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQKB1R w KQkq - 0 1";
+		expect(screen.getByLabelText("FEN")).toHaveProperty("value", edited);
+		expect(board().dataset.fen).toBe(edited);
+	});
+
+	test("Clear on the board empties the FEN field's pieces", () => {
+		render(<App fetchFn={respond(500, {})} />);
+		fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+		expect(screen.getByLabelText("FEN")).toHaveProperty(
+			"value",
+			"8/8/8/8/8/8/8/8 w - - 0 1",
+		);
 	});
 });

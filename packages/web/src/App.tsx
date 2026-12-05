@@ -106,7 +106,14 @@ export function App({ fetchFn, initialFen = START_FEN }: AppProps) {
 		<main id="workspace" className="workspace">
 			<h1>Workspace</h1>
 			<div className="workspace-grid">
-				<Board fen={boardFen} />
+				<Board
+					fen={boardFen}
+					onEdit={(edited) => {
+						setFen(edited);
+						// The analysis was of a position no longer set up.
+						setShown(null);
+					}}
+				/>
 				<div className="inspector">
 					<section id="setup" className="panel">
 						<div className="panel-heading">

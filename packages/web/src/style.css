@@ -147,7 +147,9 @@ dd { font: 600 1rem/1.5 var(--mono); overflow-wrap: anywhere; }
 .page h1 { margin-bottom: 0; overflow-wrap: anywhere; }
 .suites-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1.4rem; align-items: start; }
 .suite-list { list-style: none; padding: .4rem 1.4rem; }
-.suite-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: .75rem 0; border-bottom: 1px solid #e6ebe2; }
+.suite-list li { display: flex; align-items: baseline; gap: 1.2rem; padding: .75rem 0; border-bottom: 1px solid #e6ebe2; }
+.suite-summary { flex: 1; display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; min-width: 0; }
+.suite-list .link-button { padding: 0; font-size: .85rem; color: #8f2d20; }
 .suite-list li:last-child { border-bottom: 0; }
 .suite-list a { font-weight: 600; color: var(--green); overflow-wrap: anywhere; }
 .suite-list span { font-size: .875rem; white-space: nowrap; }
@@ -162,14 +164,17 @@ dd { font: 600 1rem/1.5 var(--mono); overflow-wrap: anywhere; }
 
 .exemplar-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 1.1rem; }
 /* Up to a thousand boards: the browser can skip laying out the ones off screen. */
+.exemplar-number { font: 600 .8rem var(--mono); color: var(--muted); }
 .exemplar-card { padding: .8rem; display: grid; gap: .55rem; align-content: start; content-visibility: auto; contain-intrinsic-size: auto 22rem; }
 .thumbnail { display: block; border-radius: .3rem; overflow: hidden; border: 4px solid #29463a; }
 .thumbnail:hover { border-color: #bc7824; }
 .thumbnail .square { pointer-events: none; }
 .exemplar-fen { font: .72rem/1.45 var(--mono); color: var(--muted); overflow-wrap: anywhere; user-select: all; }
-.description { text-align: left; background: none; border: 1px dashed transparent; border-radius: .3rem; padding: .35rem .4rem; margin-inline: -.4rem; color: var(--ink); line-height: 1.4; overflow-wrap: anywhere; }
-.description:hover:not(:disabled) { border-color: #b8c3b8; }
-.description.empty { color: var(--muted); font-style: italic; }
+.inline-edit.exemplar-fen { color: var(--muted); user-select: auto; }
+input.exemplar-fen { font: .85rem var(--mono); }
+.inline-edit { text-align: left; background: none; border: 1px dashed transparent; border-radius: .3rem; padding: .35rem .4rem; margin-inline: -.4rem; color: var(--ink); line-height: 1.4; overflow-wrap: anywhere; }
+.inline-edit:hover:not(:disabled) { border-color: #b8c3b8; }
+.inline-edit.empty { color: var(--muted); font-style: italic; }
 .exemplar-card input { min-height: 2.3rem; padding: .4rem .5rem; font-size: .95rem; }
 .checks { font-size: .8rem; border-top: 1px solid #e6ebe2; padding-top: .5rem; display: grid; gap: .25rem; }
 .checks ul { list-style: none; padding: 0; display: grid; gap: .25rem; font-family: var(--mono); overflow-wrap: anywhere; }
@@ -222,3 +227,33 @@ button.square[data-target]:has(.piece) { background-image: radial-gradient(circl
 	.coordinates { font-size: .67rem; }
 	textarea { font-size: 1rem; }
 }
+
+/* Setting up a board by hand. */
+.squares-holder { min-width: 0; }
+.square.draggable { cursor: grab; touch-action: none; }
+.square.draggable:hover { filter: brightness(1.06); }
+.editor-controls { display: grid; gap: .6rem; padding: .9rem 1.1rem 0; }
+.exemplar-board .editor-controls { padding: .2rem 0 0; }
+.tray { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: .2rem; padding: .35rem; background: #e5ecdf; border-radius: .4rem; }
+.tray-piece { display: grid; place-items: center; aspect-ratio: 1; border-radius: .3rem; cursor: grab; touch-action: none; }
+.tray-piece:hover { background: #d3ddc9; }
+.tray-piece .piece { width: 92%; height: 92%; }
+.editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1.1rem; font-size: .9rem; }
+.editor-actions label { display: flex; align-items: center; gap: .35rem; font-weight: 400; }
+.editor-actions input { width: auto; min-height: 0; }
+.editor-actions .link-button { margin-left: auto; padding: 0; }
+.drag-ghost { position: fixed; width: 3.4rem; height: 3.4rem; transform: translate(-50%, -50%); pointer-events: none; z-index: 10; }
+.drag-ghost .piece { width: 100%; height: 100%; filter: drop-shadow(0 4px 6px #0004); }
+.position-status { min-height: 1.3rem; font-size: .85rem; overflow-wrap: anywhere; }
+.position-status:empty { min-height: 0; }
+
+/* Writing a check on the exemplar page. */
+.check-form { padding: 1.2rem 1.4rem 1.4rem; display: grid; gap: 1rem; }
+.check-form-actions { display: flex; align-items: center; gap: 1.2rem; }
+.check-form-actions .run { flex: 1; }
+.check-actions { display: flex; gap: .9rem; flex: none; }
+.check-list li.editing { background: #edf2dd; margin-inline: -1.4rem; padding-inline: 1.4rem; }
+.add-checks { display: flex; gap: .6rem; padding: .9rem 1.4rem 1.2rem; border-top: 1px solid var(--line); }
+.add-checks .secondary { flex: 1; }
+.add-checks .secondary:disabled { cursor: not-allowed; }
+.square[data-lifted] .piece { opacity: .3; }

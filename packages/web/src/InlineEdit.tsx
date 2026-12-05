@@ -1,23 +1,29 @@
 import { type FocusEvent, type KeyboardEvent, useRef, useState } from "react";
-import type { FetchFn } from "./http.ts";
-import { describeExemplar } from "./suitesClient.ts";
 
-export type DescriptionEditorProps = {
-	readonly suite: string;
-	readonly fen: string;
-	readonly description: string | null;
-	readonly fetchFn: FetchFn;
-	readonly onDescribed: (description: string | null) => void;
+export type InlineEditProps = {
+	/** The field's accessible name while editing. */
+	readonly label: string;
+	/** null shows `emptyText` instead. */
+	readonly value: string | null;
+	readonly emptyText: string;
+	/** Blank is refused rather than saved as nothing: leaving the field blank abandons the edit. */
+	readonly required?: boolean;
+	readonly maxLength?: number;
+	readonly className?: string;
+	/** Saves the trimmed text, null when blank; resolves to why it could not, or null once saved. */
+	readonly onSave: (value: string | null) => Promise<string | null>;
 };
 
-/** An exemplar's description, edited in place: click it, then Enter or leaving the field saves, Escape abandons. */
-export function DescriptionEditor({
-	suite,
-	fen,
-	description,
-	fetchFn,
-	onDescribed,
-}: DescriptionEditorProps) {
+/** Text edited in place: click it, then Enter or leaving the field saves, and Escape abandons. */
+export function InlineEdit({
+	label,
+	value,
+	emptyText,
+	required = false,
+	maxLength,
+	className = "",
+	onSave,
+}: InlineEditProps) {
 	// null while not editing.
 	const [draft, setDraft] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -30,12 +36,11 @@ export function DescriptionEditor({
 		setDraft(null);
 		const trimmed = text.trim();
 		const wanted = trimmed === "" ? null : trimmed;
-		if (wanted === description) return;
+		if (wanted === value || (required && wanted === null)) return;
 		setBusy(true);
-		const described = await describeExemplar(suite, fen, wanted, fetchFn);
+		const refused = await onSave(wanted);
 		setBusy(false);
-		if (described.ok) onDescribed(described.value);
-		else setError(described.message);
+		setError(refused);
 	}
 
 	function onKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
@@ -61,23 +66,24 @@ export function DescriptionEditor({
 		<>
 			{draft === null ? (
 				<button
-					className={description === null ? "description empty" : "description"}
+					className={`inline-edit ${value === null ? "empty" : ""} ${className}`}
 					type="button"
 					disabled={busy}
 					onClick={() => {
-						setDraft(description ?? "");
+						setDraft(value ?? "");
 						setError(null);
 					}}
 				>
-					{description ?? "Add a description"}
+					{value ?? emptyText}
 				</button>
 			) : (
 				<input
-					aria-label="Description"
+					aria-label={label}
+					className={className}
 					// biome-ignore lint/a11y/noAutofocus: the editor just asked to edit this field
 					autoFocus
 					value={draft}
-					maxLength={500}
+					maxLength={maxLength}
 					onChange={(e) => setDraft(e.target.value)}
 					onKeyDown={onKeyDown}
 					onBlur={onBlur}

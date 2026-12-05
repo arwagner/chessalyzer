@@ -10,9 +10,14 @@ function json(status: number, body: unknown): Response {
 	});
 }
 
+const noContent = () => new Response(null, { status: 204 });
+
 let nextCheckId = 1;
 
-/** A stand-in for the server's suite routes over a map, so a test can set up suites and check what changed. */
+/**
+ * A stand-in for the server's suite routes over a map, so a test can set up suites and check what changed.
+ * A new exemplar gets one more than the highest number in its suite.
+ */
 export function fakeSuitesServer(suites: FakeSuites): FetchFn {
 	const summary = (name: string) => ({
 		name,
@@ -20,13 +25,18 @@ export function fakeSuitesServer(suites: FakeSuites): FetchFn {
 	});
 	return async (url, init) => {
 		const body = init.body === undefined ? {} : JSON.parse(init.body);
-		const [, suiteSegment, rest, fenSegment, checkSegment] =
-			/^\/api\/suites(?:\/([^/]+)(\/exemplars(?:\/([^/]+)(?:\/checks(?:\/(\d+))?)?)?)?)?$/.exec(
+		const [
+			,
+			suiteSegment,
+			exemplarsPart,
+			numberSegment,
+			checksPart,
+			checkSegment,
+		] =
+			/^\/api\/suites(?:\/([^/]+)(\/exemplars(?:\/(\d+)(\/checks(?:\/(\d+))?)?)?)?)?$/.exec(
 				url,
 			) ?? [];
-		const name =
-			suiteSegment === undefined ? undefined : decodeURIComponent(suiteSegment);
-		if (name === undefined) {
+		if (suiteSegment === undefined) {
 			if (init.method === "GET") {
 				return json(200, { suites: [...suites.keys()].sort().map(summary) });
 			}
@@ -38,16 +48,17 @@ export function fakeSuitesServer(suites: FakeSuites): FetchFn {
 			suites.set(body.name, []);
 			return json(201, { suite: summary(body.name) });
 		}
+		const name = decodeURIComponent(suiteSegment);
 		const exemplars = suites.get(name);
 		if (exemplars === undefined) {
 			return json(404, { error: `no suite named ${name}` });
 		}
-		if (rest === undefined) {
+		if (exemplarsPart === undefined) {
 			if (init.method === "GET")
 				return json(200, { suite: { name, exemplars } });
 			if (init.method === "DELETE") {
 				suites.delete(name);
-				return new Response(null, { status: 204 });
+				return noContent();
 			}
 			if (suites.has(body.name) && body.name !== name) {
 				return json(409, {
@@ -58,39 +69,56 @@ export function fakeSuitesServer(suites: FakeSuites): FetchFn {
 			suites.set(body.name, exemplars);
 			return json(200, { suite: summary(body.name) });
 		}
-		if (fenSegment === undefined) {
+		if (numberSegment === undefined) {
+			const number = Math.max(0, ...exemplars.map((e) => e.number)) + 1;
 			exemplars.push({
+				number,
 				fen: body.fen,
 				description: body.description ?? null,
 				checks: [],
 			});
-			return json(201, { suite: summary(name) });
+			return json(201, { number, suite: summary(name) });
 		}
-		const fen = decodeURIComponent(fenSegment);
-		const index = exemplars.findIndex((e) => e.fen === fen);
+		const number = Number(numberSegment);
+		const index = exemplars.findIndex((e) => e.number === number);
 		const found = exemplars[index];
 		if (found === undefined) {
-			return json(404, { error: `that position is not in ${name}` });
+			return json(404, { error: `no exemplar ${number} in ${name}` });
 		}
-		if (url.includes("/checks")) {
+		if (checksPart !== undefined) {
 			if (init.method === "POST") {
 				const check = { id: nextCheckId++, ...body };
 				exemplars[index] = { ...found, checks: [...found.checks, check] };
 				return json(201, { check });
 			}
 			const id = Number(checkSegment);
+			if (init.method === "PATCH") {
+				const check = { id, ...body };
+				exemplars[index] = {
+					...found,
+					checks: found.checks.map((c) => (c.id === id ? check : c)),
+				};
+				return json(200, { check });
+			}
 			exemplars[index] = {
 				...found,
 				checks: found.checks.filter((c) => c.id !== id),
 			};
-			return new Response(null, { status: 204 });
+			return noContent();
 		}
 		if (init.method === "DELETE") {
 			exemplars.splice(index, 1);
-			return new Response(null, { status: 204 });
+			return noContent();
 		}
-		exemplars[index] = { ...found, description: body.description };
-		return json(200, { exemplar: { fen, description: body.description } });
+		if (
+			body.fen !== undefined &&
+			exemplars.some((e) => e.fen === body.fen && e.number !== number)
+		) {
+			return json(409, { error: `that position is already in ${name}` });
+		}
+		const edited = { ...found, ...body };
+		exemplars[index] = edited;
+		return json(200, { exemplar: edited });
 	};
 }
 

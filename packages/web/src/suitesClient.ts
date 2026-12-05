@@ -10,6 +10,8 @@ export type SuiteSummary = {
 export type StoredCheck = Check & { readonly id: number };
 
 export type Exemplar = {
+	/** Its exemplar number, which names it in its suite. */
+	readonly number: number;
 	readonly fen: string;
 	readonly description: string | null;
 	/** In the order they were added. */
@@ -87,67 +89,89 @@ export async function addExemplar(
 	);
 }
 
-/** `null` clears the description. Gives back the description as the server kept it, trimmed. */
-export async function describeExemplar(
+/** What to change; a field left out stays as it is. `description: null` clears it. */
+export type ExemplarChange = {
+	readonly fen?: string;
+	readonly description?: string | null;
+};
+
+/** Gives back the exemplar as the server kept it: trimmed, its position normalized. */
+export async function editExemplar(
 	suite: string,
-	fen: string,
-	description: string | null,
+	number: number,
+	change: ExemplarChange,
 	fetchFn: FetchFn,
-): Promise<SuitesOutcome<string | null>> {
-	const outcome = await call(fetchFn, "PATCH", exemplarPath(suite, fen), {
-		description,
-	});
+): Promise<SuitesOutcome<Exemplar>> {
+	const outcome = await call(
+		fetchFn,
+		"PATCH",
+		exemplarPath(suite, number),
+		change,
+	);
 	if (!outcome.ok) return outcome;
-	const kept = asRecord(asRecord(outcome.value)?.exemplar)?.description;
-	return kept === null || typeof kept === "string"
-		? { ok: true, value: kept }
-		: { ok: false, message: "server responded without the description" };
+	const exemplar = asRecord(outcome.value)?.exemplar;
+	return isExemplar(exemplar)
+		? { ok: true, value: exemplar }
+		: { ok: false, message: "server responded without the exemplar" };
 }
 
 export async function removeExemplar(
 	suite: string,
-	fen: string,
+	number: number,
 	fetchFn: FetchFn,
 ): Promise<SuitesOutcome<undefined>> {
-	return done(await call(fetchFn, "DELETE", exemplarPath(suite, fen)));
+	return done(await call(fetchFn, "DELETE", exemplarPath(suite, number)));
 }
 
 export async function addCheck(
 	suite: string,
-	fen: string,
+	number: number,
 	check: Check,
 	fetchFn: FetchFn,
 ): Promise<SuitesOutcome<StoredCheck>> {
-	const outcome = await call(
-		fetchFn,
-		"POST",
-		`${exemplarPath(suite, fen)}/checks`,
-		check,
+	return storedCheckOf(
+		await call(fetchFn, "POST", `${exemplarPath(suite, number)}/checks`, check),
 	);
-	if (!outcome.ok) return outcome;
-	const stored = asRecord(outcome.value)?.check;
-	return isStoredCheck(stored)
-		? { ok: true, value: stored }
-		: { ok: false, message: "server responded without the check" };
+}
+
+/** Replaces the check, keeping its id; gives it back as the server kept it. */
+export async function updateCheck(
+	suite: string,
+	number: number,
+	id: number,
+	check: Check,
+	fetchFn: FetchFn,
+): Promise<SuitesOutcome<StoredCheck>> {
+	return storedCheckOf(
+		await call(
+			fetchFn,
+			"PATCH",
+			`${exemplarPath(suite, number)}/checks/${id}`,
+			check,
+		),
+	);
 }
 
 export async function deleteCheck(
 	suite: string,
-	fen: string,
+	number: number,
 	id: number,
 	fetchFn: FetchFn,
 ): Promise<SuitesOutcome<undefined>> {
 	return done(
-		await call(fetchFn, "DELETE", `${exemplarPath(suite, fen)}/checks/${id}`),
+		await call(
+			fetchFn,
+			"DELETE",
+			`${exemplarPath(suite, number)}/checks/${id}`,
+		),
 	);
 }
 
 const suitePath = (name: string) =>
 	`${SUITES_PATH}/${encodeURIComponent(name)}`;
 
-// A FEN's slashes are encoded too, so the position stays one path segment.
-const exemplarPath = (suite: string, fen: string) =>
-	`${suitePath(suite)}/exemplars/${encodeURIComponent(fen)}`;
+const exemplarPath = (suite: string, number: number) =>
+	`${suitePath(suite)}/exemplars/${number}`;
 
 /** The parsed body of a successful response, or the message of a failed one. */
 async function call(
@@ -188,6 +212,16 @@ function suiteOf(outcome: SuitesOutcome<unknown>): SuitesOutcome<SuiteSummary> {
 		: { ok: false, message: "server responded without the suite" };
 }
 
+function storedCheckOf(
+	outcome: SuitesOutcome<unknown>,
+): SuitesOutcome<StoredCheck> {
+	if (!outcome.ok) return outcome;
+	const stored = asRecord(outcome.value)?.check;
+	return isStoredCheck(stored)
+		? { ok: true, value: stored }
+		: { ok: false, message: "server responded without the check" };
+}
+
 function done(outcome: SuitesOutcome<unknown>): SuitesOutcome<undefined> {
 	return outcome.ok ? { ok: true, value: undefined } : outcome;
 }
@@ -195,7 +229,8 @@ function done(outcome: SuitesOutcome<unknown>): SuitesOutcome<undefined> {
 function isExemplar(value: unknown): value is Exemplar {
 	const record = asRecord(value);
 	return (
-		typeof record?.fen === "string" &&
+		typeof record?.number === "number" &&
+		typeof record.fen === "string" &&
 		(record.description === null || typeof record.description === "string") &&
 		Array.isArray(record.checks) &&
 		record.checks.every(isStoredCheck)

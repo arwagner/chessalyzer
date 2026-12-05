@@ -4,6 +4,7 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
@@ -46,8 +47,8 @@ function tactics(): FakeSuites {
 		[
 			"Tactics",
 			[
-				{ fen: MATE, description: "Ra8 mates", checks: [] },
-				{ fen: START, description: null, checks: [] },
+				{ number: 1, fen: MATE, description: "Ra8 mates", checks: [] },
+				{ number: 2, fen: START, description: null, checks: [] },
 			],
 		],
 	]);
@@ -67,13 +68,62 @@ describe("suites page", () => {
 		expect(
 			within(list)
 				.getAllByRole("listitem")
-				.map((li) => li.textContent),
+				.map((li) => li.querySelector(".suite-summary")?.textContent),
 		).toEqual(["Endgames0 exemplars", "Tactics2 exemplars"]);
 		fireEvent.click(within(list).getByRole("link", { name: "Tactics" }));
 		expect(navigation.current()).toBe("/suites/Tactics");
 		expect(
 			await screen.findByRole("heading", { level: 1, name: "Tactics" }),
 		).toBeTruthy();
+	});
+
+	test("deletes a suite from the list once confirmed, staying on the list", async () => {
+		const suites = tactics();
+		suites.set("Endgames", []);
+		const asked: string[] = [];
+		const navigation = site("/suites", suites, {
+			confirm: (message) => {
+				asked.push(message);
+				return true;
+			},
+		});
+		await screen.findByRole("list", { name: "Suites" });
+
+		fireEvent.click(screen.getByRole("button", { name: "Delete Tactics" }));
+
+		await waitFor(() =>
+			expect(screen.queryByRole("link", { name: "Tactics" })).toBeNull(),
+		);
+		expect(asked).toEqual(["Delete Tactics and its 2 exemplars?"]);
+		expect([...suites.keys()]).toEqual(["Endgames"]);
+		expect(navigation.current()).toBe("/suites");
+	});
+
+	test("keeps a suite the editor backs out of deleting", async () => {
+		const suites = tactics();
+		site("/suites", suites, { confirm: () => false });
+		await screen.findByRole("list", { name: "Suites" });
+
+		fireEvent.click(screen.getByRole("button", { name: "Delete Tactics" }));
+
+		expect(suites.has("Tactics")).toBe(true);
+		expect(screen.getByRole("link", { name: "Tactics" })).toBeTruthy();
+	});
+
+	test("shows why a suite could not be deleted, and keeps it listed", async () => {
+		const suites = tactics();
+		const fetchFn = failingOn(
+			fakeSuitesServer(suites),
+			(_, method) => method === "DELETE",
+			"disk on fire",
+		);
+		site("/suites", suites, { fetchFn });
+		await screen.findByRole("list", { name: "Suites" });
+
+		fireEvent.click(screen.getByRole("button", { name: "Delete Tactics" }));
+
+		expect((await screen.findByRole("alert")).textContent).toBe("disk on fire");
+		expect(screen.getByRole("link", { name: "Tactics" })).toBeTruthy();
 	});
 
 	test("with no suites it says so", async () => {
@@ -141,7 +191,20 @@ describe("suite page", () => {
 		expect(within(second).getByText(START)).toBeTruthy();
 	});
 
-	test("the board opens the exemplar's position in the workspace", async () => {
+	test("the board opens the exemplar's page, addressed by its number", async () => {
+		const navigation = site("/suites/Tactics", tactics());
+
+		fireEvent.click(
+			within(await card(2)).getByRole("link", { name: "Open exemplar 2" }),
+		);
+
+		expect(navigation.current()).toBe(exemplarHref("Tactics", 2));
+		expect(
+			await screen.findByRole("heading", { level: 1, name: "Exemplar 2" }),
+		).toBeTruthy();
+	});
+
+	test("Open in workspace opens the exemplar's position in the workspace", async () => {
 		const navigation = site("/suites/Tactics", tactics());
 
 		fireEvent.click(
@@ -249,7 +312,8 @@ describe("suite page", () => {
 		);
 
 		expect(await screen.findByText(START)).toBeTruthy();
-		expect(await card(1)).toBeTruthy();
+		expect(screen.queryByRole("listitem", { name: "Exemplar 1" })).toBeNull();
+		expect(within(await card(2)).getByText("#2")).toBeTruthy();
 		expect(screen.queryByText(MATE)).toBeNull();
 		expect(suites.get("Tactics")?.map((e) => e.fen)).toEqual([START]);
 		expect(asked).toBe(false);
@@ -324,7 +388,7 @@ describe("suite page", () => {
 		).toBeTruthy();
 	});
 
-	test("a card shows up to three checks, then how many more, and links to the exemplar's page", async () => {
+	test("a card shows up to three checks, then how many more, linking to the exemplar's page", async () => {
 		const suites = tactics();
 		const [first] = suites.get("Tactics") ?? [];
 		if (first === undefined) throw new Error("no exemplar");
@@ -352,8 +416,8 @@ describe("suite page", () => {
 			"chooses Ra8# · depth 3 iteration",
 		]);
 		expect(within(card1).getByText("+2 more")).toBeTruthy();
-		fireEvent.click(within(card1).getByRole("link", { name: "Checks" }));
-		expect(navigation.current()).toBe(exemplarHref("Tactics", MATE));
+		fireEvent.click(within(card1).getByRole("link", { name: "+2 more" }));
+		expect(navigation.current()).toBe(exemplarHref("Tactics", 1));
 	});
 
 	test("removing an exemplar with checks asks first, and keeps it if the editor backs out", async () => {

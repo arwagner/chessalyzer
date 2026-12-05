@@ -30,20 +30,21 @@ describe("parseRoute", () => {
 		});
 	});
 
-	test("/suites/:name/exemplars/:fen is one exemplar, its position decoded", () => {
-		expect(parseRoute(exemplarHref("Back rank", FEN))).toEqual({
+	test("/suites/:name/:number is one exemplar, by its exemplar number", () => {
+		expect(parseRoute(exemplarHref("Back rank", 12))).toEqual({
 			page: "exemplar",
 			suite: "Back rank",
-			fen: FEN,
+			number: 12,
 		});
-		expect(exemplarHref("Tactics", FEN)).toBe(
-			`/suites/Tactics/exemplars/${encodeURIComponent(FEN)}`,
-		);
+		expect(exemplarHref("simple", 1)).toBe("/suites/simple/1");
 	});
 
 	test("anything else is not found, including a malformed suite name", () => {
 		expect(parseRoute("/nope")).toEqual({ page: "not-found" });
 		expect(parseRoute("/suites/a/b")).toEqual({ page: "not-found" });
+		expect(parseRoute("/suites/a/0")).toEqual({ page: "not-found" });
+		expect(parseRoute("/suites/a/01")).toEqual({ page: "not-found" });
+		expect(parseRoute("/suites/a/1/2")).toEqual({ page: "not-found" });
 		expect(parseRoute("/suites/%E0%A4%A")).toEqual({ page: "not-found" });
 	});
 });

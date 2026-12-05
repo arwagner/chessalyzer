@@ -6,11 +6,12 @@ import {
 	createSuite,
 	deleteCheck,
 	deleteSuite,
-	describeExemplar,
+	editExemplar,
 	getSuite,
 	listSuites,
 	removeExemplar,
 	renameSuite,
+	updateCheck,
 } from "../src/suitesClient.ts";
 
 type Call = { url: string; method: string; body: unknown };
@@ -125,14 +126,13 @@ describe("addExemplar with a description", () => {
 	});
 });
 
-const FEN_PATH = encodeURIComponent(FEN);
-
 describe("getSuite", () => {
 	test("GETs the suite by its encoded name and gives back its exemplars", async () => {
 		const suite = {
 			name: "Back rank",
 			exemplars: [
 				{
+					number: 1,
 					fen: FEN,
 					description: null,
 					checks: [
@@ -199,34 +199,44 @@ describe("deleteSuite", () => {
 	});
 });
 
-describe("describeExemplar", () => {
-	test("PATCHes the description at the exemplar's encoded position", async () => {
-		const exemplar = { fen: FEN, description: "Ra8#" };
+describe("editExemplar", () => {
+	test("PATCHes the change at the exemplar's number and gives back the exemplar", async () => {
+		const exemplar = { number: 3, fen: FEN, description: "Ra8#", checks: [] };
 		const { fetchFn, calls } = stub(200, { exemplar });
-		expect(await describeExemplar("Tactics", FEN, "Ra8#", fetchFn)).toEqual({
+		expect(await editExemplar("Back rank", 3, { fen: FEN }, fetchFn)).toEqual({
 			ok: true,
-			value: "Ra8#",
+			value: exemplar,
 		});
 		expect(calls).toEqual([
 			{
-				url: `/api/suites/Tactics/exemplars/${FEN_PATH}`,
+				url: "/api/suites/Back%20rank/exemplars/3",
 				method: "PATCH",
-				body: { description: "Ra8#" },
+				body: { fen: FEN },
 			},
 		]);
+	});
+
+	test("a refusal carries the server's message", async () => {
+		const { fetchFn } = stub(409, {
+			error: "that position is already in Tactics",
+		});
+		expect(await editExemplar("Tactics", 1, { fen: FEN }, fetchFn)).toEqual({
+			ok: false,
+			message: "that position is already in Tactics",
+		});
 	});
 });
 
 describe("removeExemplar", () => {
-	test("DELETEs the exemplar at its encoded position", async () => {
+	test("DELETEs the exemplar by number", async () => {
 		const fetchFn: FetchFn = async (url, init) => {
 			expect([url, init.method]).toEqual([
-				`/api/suites/Tactics/exemplars/${FEN_PATH}`,
+				`/api/suites/Tactics/exemplars/1`,
 				"DELETE",
 			]);
 			return new Response(null, { status: 204 });
 		};
-		expect(await removeExemplar("Tactics", FEN, fetchFn)).toEqual({
+		expect(await removeExemplar("Tactics", 1, fetchFn)).toEqual({
 			ok: true,
 			value: undefined,
 		});
@@ -241,13 +251,13 @@ describe("addCheck", () => {
 			iterations: { depth: 1 },
 		} as const;
 		const { fetchFn, calls } = stub(201, { check: { id: 7, ...check } });
-		expect(await addCheck("Tactics", FEN, check, fetchFn)).toEqual({
+		expect(await addCheck("Tactics", 1, check, fetchFn)).toEqual({
 			ok: true,
 			value: { id: 7, ...check },
 		});
 		expect(calls).toEqual([
 			{
-				url: `/api/suites/Tactics/exemplars/${FEN_PATH}/checks`,
+				url: `/api/suites/Tactics/exemplars/1/checks`,
 				method: "POST",
 				body: check,
 			},
@@ -259,14 +269,36 @@ describe("deleteCheck", () => {
 	test("DELETEs the check by id", async () => {
 		const fetchFn: FetchFn = async (url, init) => {
 			expect([url, init.method]).toEqual([
-				`/api/suites/Tactics/exemplars/${FEN_PATH}/checks/7`,
+				`/api/suites/Tactics/exemplars/1/checks/7`,
 				"DELETE",
 			]);
 			return new Response(null, { status: 204 });
 		};
-		expect(await deleteCheck("Tactics", FEN, 7, fetchFn)).toEqual({
+		expect(await deleteCheck("Tactics", 1, 7, fetchFn)).toEqual({
 			ok: true,
 			value: undefined,
 		});
+	});
+});
+
+describe("updateCheck", () => {
+	test("PATCHes the check by id and gives back the stored check", async () => {
+		const check = {
+			kind: "chosen-move",
+			move: "Ra8#",
+			iterations: "last",
+		} as const;
+		const { fetchFn, calls } = stub(200, { check: { id: 7, ...check } });
+		expect(await updateCheck("Tactics", 2, 7, check, fetchFn)).toEqual({
+			ok: true,
+			value: { id: 7, ...check },
+		});
+		expect(calls).toEqual([
+			{
+				url: "/api/suites/Tactics/exemplars/2/checks/7",
+				method: "PATCH",
+				body: check,
+			},
+		]);
 	});
 });

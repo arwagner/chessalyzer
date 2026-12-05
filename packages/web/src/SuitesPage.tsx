@@ -2,9 +2,29 @@ import { type FormEvent, useEffect, useState } from "react";
 import type { FetchFn } from "./http.ts";
 import { Link, useNavigation } from "./navigation.tsx";
 import { suiteHref } from "./routes.ts";
-import { createSuite, listSuites, type SuiteSummary } from "./suitesClient.ts";
+import {
+	createSuite,
+	deleteSuite,
+	listSuites,
+	type SuiteSummary,
+} from "./suitesClient.ts";
 
-export function SuitesPage({ fetchFn }: { readonly fetchFn: FetchFn }) {
+/** Deleting a suite takes its exemplars and their checks, so it always asks, saying how much goes. */
+export function confirmDeletion(
+	name: string,
+	exemplarCount: number,
+	confirm: (message: string) => boolean,
+): boolean {
+	const exemplars = `${exemplarCount} ${exemplarCount === 1 ? "exemplar" : "exemplars"}`;
+	return confirm(`Delete ${name} and its ${exemplars}?`);
+}
+
+export type SuitesPageProps = {
+	readonly fetchFn: FetchFn;
+	readonly confirm: (message: string) => boolean;
+};
+
+export function SuitesPage({ fetchFn, confirm }: SuitesPageProps) {
 	const navigation = useNavigation();
 	// null until the first listing comes back.
 	const [suites, setSuites] = useState<readonly SuiteSummary[] | null>(null);
@@ -12,6 +32,9 @@ export function SuitesPage({ fetchFn }: { readonly fetchFn: FetchFn }) {
 	const [newName, setNewName] = useState("");
 	const [creating, setCreating] = useState(false);
 	const [createError, setCreateError] = useState<string | null>(null);
+	// The suite being deleted, so its button can wait.
+	const [deleting, setDeleting] = useState<string | null>(null);
+	const [deleteError, setDeleteError] = useState<string | null>(null);
 
 	useEffect(() => {
 		let current = true;
@@ -24,6 +47,19 @@ export function SuitesPage({ fetchFn }: { readonly fetchFn: FetchFn }) {
 			current = false;
 		};
 	}, [fetchFn]);
+
+	async function remove(suite: SuiteSummary): Promise<void> {
+		if (!confirmDeletion(suite.name, suite.exemplarCount, confirm)) return;
+		setDeleting(suite.name);
+		const deleted = await deleteSuite(suite.name, fetchFn);
+		setDeleting(null);
+		if (!deleted.ok) {
+			setDeleteError(deleted.message);
+			return;
+		}
+		setDeleteError(null);
+		setSuites((listed) => listed?.filter((s) => s.name !== suite.name) ?? null);
+	}
 
 	async function create(event: FormEvent): Promise<void> {
 		event.preventDefault();
@@ -57,14 +93,30 @@ export function SuitesPage({ fetchFn }: { readonly fetchFn: FetchFn }) {
 						<ul className="suite-list" aria-label="Suites">
 							{suites.map((suite) => (
 								<li key={suite.name}>
-									<Link href={suiteHref(suite.name)}>{suite.name}</Link>
-									<span className="muted">
-										{suite.exemplarCount}{" "}
-										{suite.exemplarCount === 1 ? "exemplar" : "exemplars"}
+									<span className="suite-summary">
+										<Link href={suiteHref(suite.name)}>{suite.name}</Link>
+										<span className="muted">
+											{suite.exemplarCount}{" "}
+											{suite.exemplarCount === 1 ? "exemplar" : "exemplars"}
+										</span>
 									</span>
+									<button
+										className="link-button"
+										type="button"
+										disabled={deleting !== null}
+										aria-label={`Delete ${suite.name}`}
+										onClick={() => remove(suite)}
+									>
+										Delete
+									</button>
 								</li>
 							))}
 						</ul>
+					)}
+					{deleteError !== null && (
+						<p className="error panel-body" role="alert">
+							{deleteError}
+						</p>
 					)}
 				</section>
 				<section className="panel" aria-labelledby="new-suite-heading">

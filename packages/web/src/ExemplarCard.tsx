@@ -1,23 +1,21 @@
 import { useState } from "react";
 import { BoardSquares } from "./Board.tsx";
 import { checkText } from "./checkText.ts";
-import { DescriptionEditor } from "./DescriptionEditor.tsx";
 import type { FetchFn } from "./http.ts";
+import { InlineEdit } from "./InlineEdit.tsx";
 import { Link } from "./navigation.tsx";
 import { exemplarHref, workspaceHref } from "./routes.ts";
-import { type Exemplar, removeExemplar } from "./suitesClient.ts";
+import { type Exemplar, editExemplar, removeExemplar } from "./suitesClient.ts";
 
 // More would make cards in one row very different heights; the exemplar's page lists them all.
 const CHECKS_SHOWN = 3;
 
 export type ExemplarCardProps = {
-	/** The card's accessible name. */
-	readonly label: string;
 	readonly suite: string;
 	readonly exemplar: Exemplar;
 	readonly fetchFn: FetchFn;
 	readonly confirm: (message: string) => boolean;
-	readonly onDescribed: (description: string | null) => void;
+	readonly onEdited: (exemplar: Exemplar) => void;
 	readonly onRemoved: () => void;
 };
 
@@ -39,12 +37,11 @@ export function confirmRemoval(
 }
 
 export function ExemplarCard({
-	label,
 	suite,
 	exemplar,
 	fetchFn,
 	confirm,
-	onDescribed,
+	onEdited,
 	onRemoved,
 }: ExemplarCardProps) {
 	const [busy, setBusy] = useState(false);
@@ -53,7 +50,7 @@ export function ExemplarCard({
 	async function remove(): Promise<void> {
 		if (!confirmRemoval(exemplar, confirm)) return;
 		setBusy(true);
-		const removed = await removeExemplar(suite, exemplar.fen, fetchFn);
+		const removed = await removeExemplar(suite, exemplar.number, fetchFn);
 		setBusy(false);
 		if (removed.ok) onRemoved();
 		else setError(removed.message);
@@ -63,21 +60,24 @@ export function ExemplarCard({
 	const more = exemplar.checks.length - shown.length;
 
 	return (
-		<li className="exemplar-card panel" aria-label={label}>
+		<li
+			className="exemplar-card panel"
+			aria-label={`Exemplar ${exemplar.number}`}
+		>
+			<span className="exemplar-number">#{exemplar.number}</span>
 			<Link
 				className="thumbnail"
-				href={workspaceHref(exemplar.fen)}
-				aria-label="Open in workspace"
+				href={exemplarHref(suite, exemplar.number)}
+				aria-label={`Open exemplar ${exemplar.number}`}
 			>
 				<BoardSquares fen={exemplar.fen} />
 			</Link>
 			<code className="exemplar-fen">{exemplar.fen}</code>
-			<DescriptionEditor
+			<DescriptionEdit
 				suite={suite}
-				fen={exemplar.fen}
-				description={exemplar.description}
+				exemplar={exemplar}
 				fetchFn={fetchFn}
-				onDescribed={onDescribed}
+				onEdited={onEdited}
 			/>
 			<div className="checks">
 				{shown.length === 0 ? (
@@ -89,10 +89,14 @@ export function ExemplarCard({
 						))}
 					</ul>
 				)}
-				{more > 0 && <p className="muted">+{more} more</p>}
+				{more > 0 && (
+					<Link className="muted" href={exemplarHref(suite, exemplar.number)}>
+						+{more} more
+					</Link>
+				)}
 			</div>
 			<div className="card-actions">
-				<Link href={exemplarHref(suite, exemplar.fen)}>Checks</Link>
+				<Link href={workspaceHref(exemplar.fen)}>Open in workspace</Link>
 				<button
 					className="link-button"
 					type="button"
@@ -108,5 +112,39 @@ export function ExemplarCard({
 				</p>
 			)}
 		</li>
+	);
+}
+
+/** An exemplar's description, edited in place, on its card or its page. */
+export function DescriptionEdit({
+	suite,
+	exemplar,
+	fetchFn,
+	onEdited,
+}: {
+	readonly suite: string;
+	readonly exemplar: Exemplar;
+	readonly fetchFn: FetchFn;
+	readonly onEdited: (exemplar: Exemplar) => void;
+}) {
+	return (
+		<InlineEdit
+			label="Description"
+			value={exemplar.description}
+			emptyText="Add a description"
+			maxLength={500}
+			className="description"
+			onSave={async (description) => {
+				const edited = await editExemplar(
+					suite,
+					exemplar.number,
+					{ description },
+					fetchFn,
+				);
+				if (!edited.ok) return edited.message;
+				onEdited(edited.value);
+				return null;
+			}}
+		/>
 	);
 }
