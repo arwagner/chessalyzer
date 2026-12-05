@@ -110,14 +110,39 @@ export function parseExemplarBody(text: string): BodyResult<ExemplarBody> {
 	};
 }
 
-/** Setting a description must say what to: a string, or null to clear it. */
-export function parseDescriptionBody(text: string): BodyResult<string | null> {
+export type ExemplarEdit = {
+	readonly position?: Position;
+	readonly description?: string | null;
+};
+
+/** What to change about an exemplar: its position (`fen`), its description, or both; at least one. */
+export function parseExemplarEdit(text: string): BodyResult<ExemplarEdit> {
 	const body = jsonObject(text);
 	if (!body.ok) return body;
-	if (!("description" in body.value)) {
-		return failBody("description must be a string or null");
+	const { fen, description } = body.value;
+	if (fen === undefined && !("description" in body.value)) {
+		return failBody("give a fen, a description, or both");
 	}
-	return parseDescription(body.value.description);
+	let position: Position | undefined;
+	if (fen !== undefined) {
+		if (typeof fen !== "string") return failBody("fen must be a string");
+		const parsed = parsePosition(fen.trim());
+		if (!parsed.ok) return failBody(parsed.error);
+		position = parsed.position;
+	}
+	let described: string | null | undefined;
+	if ("description" in body.value) {
+		const read = parseDescription(description);
+		if (!read.ok) return read;
+		described = read.value;
+	}
+	return {
+		ok: true,
+		value: {
+			...(position === undefined ? {} : { position }),
+			...(described === undefined ? {} : { description: described }),
+		},
+	};
 }
 
 /** Trimmed, and blank counts as none, so an emptied field clears the description rather than keeping spaces. */

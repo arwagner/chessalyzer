@@ -8,20 +8,20 @@ import type { AddressInfo } from "node:net";
 import {
 	type Clock,
 	analyze as coreAnalyze,
-	type Position,
 	parseCheck,
-	parsePosition,
 } from "@chessalyzer/core";
 import {
 	parseAnalyzeRequest,
-	parseDescriptionBody,
 	parseExemplarBody,
+	parseExemplarEdit,
 	parseSuiteBody,
 } from "./request.ts";
 import {
+	type Exemplar,
 	MAX_CHECKS_PER_EXEMPLAR,
 	MAX_EXEMPLARS_PER_SUITE,
 	MAX_SUITES,
+	type Missing,
 	type StoredCheck,
 	type SuiteStore,
 } from "./suites.ts";
@@ -51,7 +51,7 @@ const ANALYZE_PATHS: ReadonlySet<string> = new Set([
 const SUITES_PATH = "/api/suites";
 const SUITE_PATH = /^\/api\/suites\/([^/]+)$/;
 const EXEMPLARS_PATH = /^\/api\/suites\/([^/]+)\/exemplars$/;
-// The position is URL-encoded into one segment: a FEN's slashes become %2F.
+// The exemplar is named by its number.
 // Then optionally /checks, or /checks/:id.
 const EXEMPLAR_PATH =
 	/^\/api\/suites\/([^/]+)\/exemplars\/([^/]+)(\/checks(?:\/([^/]+))?)?$/;
@@ -128,36 +128,49 @@ async function handle(
 	}
 	const exemplar = EXEMPLAR_PATH.exec(pathname);
 	if (exemplar !== null) {
-		const [, suiteSegment, fenSegment, checks, checkSegment] = exemplar;
+		const [, suiteSegment, numberSegment, checks, checkSegment] = exemplar;
 		const methods =
 			checks === undefined
 				? ["PATCH", "DELETE"]
 				: checkSegment === undefined
 					? ["POST"]
-					: ["DELETE"];
+					: ["PATCH", "DELETE"];
 		if (!allowed(req, res, methods)) return;
 		const name = segment(suiteSegment, res);
 		if (name === undefined) return;
-		const fen = segment(fenSegment, res);
-		if (fen === undefined) return;
-		const parsed = parsePosition(fen);
-		if (!parsed.ok) {
-			sendJson(res, 400, { error: parsed.error });
+		const number = wholeNumber(numberSegment);
+		if (number === undefined) {
+			sendJson(res, 404, { error: `no exemplar ${numberSegment} in ${name}` });
 			return;
 		}
-		const { position } = parsed;
 		if (checks !== undefined && checkSegment === undefined) {
-			await handleAddCheck(req, res, deps.suites, name, position);
+			await handleWriteCheck(req, res, deps.suites, name, number, null);
+		} else if (checkSegment !== undefined && req.method === "PATCH") {
+			const id = wholeNumber(checkSegment);
+			if (id === undefined) {
+				sendJson(res, 404, {
+					error: `the exemplar has no check ${checkSegment}`,
+				});
+			} else {
+				await handleWriteCheck(req, res, deps.suites, name, number, id);
+			}
 		} else if (checkSegment !== undefined) {
-			handleRemoveCheck(res, deps.suites, name, position, checkSegment);
+			handleRemoveCheck(res, deps.suites, name, number, checkSegment);
 		} else if (req.method === "PATCH") {
-			await handleDescribeExemplar(req, res, deps.suites, name, position);
+			await handleEditExemplar(req, res, deps.suites, name, number);
 		} else {
-			handleRemoveExemplar(res, deps.suites, name, position);
+			handleRemoveExemplar(res, deps.suites, name, number);
 		}
 		return;
 	}
 	sendJson(res, 404, { error: `no route for ${pathname}` });
+}
+
+/** A positive whole number written plainly, as exemplar numbers and check ids are, or undefined. */
+function wholeNumber(segment: string | undefined): number | undefined {
+	return segment !== undefined && /^[1-9]\d*$/.test(segment)
+		? Number(segment)
+		: undefined;
 }
 
 /** A decoded path segment, or undefined once a 400 has been sent for a malformed one. */
@@ -220,11 +233,7 @@ function handleGetSuite(
 	sendJson(res, 200, {
 		suite: {
 			name: suite.name,
-			exemplars: suite.exemplars.map(({ position, description, checks }) => ({
-				fen: position,
-				description,
-				checks: checks.map(checkJson),
-			})),
+			exemplars: suite.exemplars.map(exemplarJson),
 		},
 	});
 }
@@ -277,7 +286,7 @@ async function handleAddExemplar(
 		body.value.description,
 	);
 	if (added.ok) {
-		sendJson(res, 201, { suite: added.suite });
+		sendJson(res, 201, { number: added.number, suite: added.suite });
 	} else if (added.reason === "no-suite") {
 		sendJson(res, 404, { error: `no suite named ${suite}` });
 	} else if (added.reason === "duplicate") {
@@ -289,37 +298,49 @@ async function handleAddExemplar(
 	}
 }
 
-async function handleDescribeExemplar(
+async function handleEditExemplar(
 	req: IncomingMessage,
 	res: ServerResponse,
 	suites: SuiteStore,
 	suite: string,
-	position: Position,
+	number: number,
 ): Promise<void> {
-	const description = parseDescriptionBody(await readBody(req));
-	if (!description.ok) {
-		sendJson(res, 400, { error: description.error });
+	const change = parseExemplarEdit(await readBody(req));
+	if (!change.ok) {
+		sendJson(res, 400, { error: change.error });
 		return;
 	}
-	const described = suites.describeExemplar(suite, position, description.value);
-	if (described.ok) {
-		sendJson(res, 200, {
-			exemplar: { fen: position, description: description.value },
-		});
-	} else {
-		sendMissing(res, suite, described.reason);
+	const edited = suites.editExemplar(suite, number, change.value);
+	if (!edited.ok) {
+		if (edited.reason === "duplicate") {
+			sendJson(res, 409, { error: `that position is already in ${suite}` });
+		} else sendMissing(res, suite, number, edited.reason);
+		return;
 	}
+	const found = suites.getExemplar(suite, number);
+	if (found.ok) sendJson(res, 200, { exemplar: exemplarJson(found.exemplar) });
+	else sendMissing(res, suite, number, found.reason);
 }
 
 function handleRemoveExemplar(
 	res: ServerResponse,
 	suites: SuiteStore,
 	suite: string,
-	position: Position,
+	number: number,
 ): void {
-	const removed = suites.removeExemplar(suite, position);
+	const removed = suites.removeExemplar(suite, number);
 	if (removed.ok) sendEmpty(res);
-	else sendMissing(res, suite, removed.reason);
+	else sendMissing(res, suite, number, removed.reason);
+}
+
+/** An exemplar as the API writes it, its position as `fen` like everywhere else in the API. */
+function exemplarJson({
+	number,
+	position,
+	description,
+	checks,
+}: Exemplar): unknown {
+	return { number, fen: position, description, checks: checks.map(checkJson) };
 }
 
 /** A stored check as the API writes it: the check's own fields, and its id. */
@@ -327,13 +348,20 @@ function checkJson({ id, check }: StoredCheck): unknown {
 	return { id, ...check };
 }
 
-async function handleAddCheck(
+/** Adds a check, or with an `id`, replaces that one. Either way it is read against the exemplar's position. */
+async function handleWriteCheck(
 	req: IncomingMessage,
 	res: ServerResponse,
 	suites: SuiteStore,
 	suite: string,
-	position: Position,
+	number: number,
+	id: number | null,
 ): Promise<void> {
+	const found = suites.getExemplar(suite, number);
+	if (!found.ok) {
+		sendMissing(res, suite, number, found.reason);
+		return;
+	}
 	let body: unknown;
 	try {
 		body = JSON.parse(await readBody(req));
@@ -341,24 +369,29 @@ async function handleAddCheck(
 		sendJson(res, 400, { error: "request body is not valid JSON" });
 		return;
 	}
-	const read = parseCheck(position, body);
+	const read = parseCheck(found.exemplar.position, body);
 	if (!read.ok) {
 		sendJson(res, 400, { error: read.error });
 		return;
 	}
-	const added = suites.addCheck(suite, position, read.check);
-	if (added.ok) {
-		sendJson(res, 201, {
-			check: checkJson({ id: added.id, check: read.check }),
+	const written =
+		id === null
+			? suites.addCheck(suite, number, read.check)
+			: { ...suites.replaceCheck(suite, number, id, read.check), id };
+	if (written.ok) {
+		sendJson(res, id === null ? 201 : 200, {
+			check: checkJson({ id: written.id, check: read.check }),
 		});
-	} else if (added.reason === "duplicate") {
+	} else if (written.reason === "duplicate") {
 		sendJson(res, 409, { error: "the exemplar already has that check" });
-	} else if (added.reason === "full") {
+	} else if (written.reason === "full") {
 		sendJson(res, 400, {
 			error: `an exemplar can have at most ${MAX_CHECKS_PER_EXEMPLAR} checks`,
 		});
+	} else if (written.reason === "no-check") {
+		sendJson(res, 404, { error: `the exemplar has no check ${id}` });
 	} else {
-		sendMissing(res, suite, added.reason);
+		sendMissing(res, suite, number, written.reason);
 	}
 }
 
@@ -366,30 +399,31 @@ function handleRemoveCheck(
 	res: ServerResponse,
 	suites: SuiteStore,
 	suite: string,
-	position: Position,
+	number: number,
 	idSegment: string,
 ): void {
-	const id = /^\d+$/.test(idSegment) ? Number(idSegment) : undefined;
+	const id = wholeNumber(idSegment);
 	const removed =
 		id === undefined
 			? ({ ok: false, reason: "no-check" } as const)
-			: suites.removeCheck(suite, position, id);
+			: suites.removeCheck(suite, number, id);
 	if (removed.ok) sendEmpty(res);
 	else if (removed.reason === "no-check") {
 		sendJson(res, 404, { error: `the exemplar has no check ${idSegment}` });
-	} else sendMissing(res, suite, removed.reason);
+	} else sendMissing(res, suite, number, removed.reason);
 }
 
 function sendMissing(
 	res: ServerResponse,
 	suite: string,
-	reason: "no-suite" | "no-exemplar",
+	number: number,
+	reason: Missing,
 ): void {
 	sendJson(res, 404, {
 		error:
 			reason === "no-suite"
 				? `no suite named ${suite}`
-				: `that position is not in ${suite}`,
+				: `no exemplar ${number} in ${suite}`,
 	});
 }
 
