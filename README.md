@@ -57,8 +57,8 @@ Suites are kept in SQLite (Node's built-in `node:sqlite`) at `CHESSALYZER_DB`, b
 - `GET /api/suites` lists `{ suites: [{ name, exemplarCount }] }`, by name.
 - `POST /api/suites` with `{ name }` creates a suite (201). Names are trimmed, 1 to 80 characters, and unique
   (409 otherwise); at most 100 suites.
-- `GET /api/suites/:name` gives `{ suite: { name, exemplars: [{ fen, description }] } }`, exemplars in the
-  order they were added; `description` is `null` when there is none.
+- `GET /api/suites/:name` gives `{ suite: { name, exemplars: [{ fen, description, checks }] } }`, exemplars and
+  their checks in the order they were added; `description` is `null` when there is none.
 - `PATCH /api/suites/:name` with `{ name }` renames the suite (same name rules; 409 if taken).
 - `DELETE /api/suites/:name` deletes the suite and its exemplars (204).
 - `POST /api/suites/:name/exemplars` with `{ fen, description? }` adds that position to the suite (201, with the
@@ -67,6 +67,12 @@ Suites are kept in SQLite (Node's built-in `node:sqlite`) at `CHESSALYZER_DB`, b
 - `PATCH /api/suites/:name/exemplars/:fen` with `{ description }` (a string, or `null` to clear it) sets the
   exemplar's description; `DELETE` on the same path removes the exemplar (204). `:fen` is the position
   URL-encoded into one segment (`encodeURIComponent`), slashes included.
+- `POST /api/suites/:name/exemplars/:fen/checks` adds a check to the exemplar (201, `{ check }` with its `id`).
+  A check is `{ kind: "variation", moves: [SAN, ...], iterations }` or
+  `{ kind: "chosen-move", move: SAN, iterations }`, where `iterations` is `"every"`, `"deepest-finished"`,
+  `"last"` or `{ depth }` (0 to 99). Moves must be legal in turn from the exemplar's position and are kept as
+  normalized SAN (`Ra8` becomes `Ra8#`); a variation has 1 to 40 moves. 409 for a check the exemplar already
+  has; at most 50 per exemplar. `DELETE .../checks/:id` removes one (204).
 
 Unknown suites and exemplars are 404s.
 
@@ -78,9 +84,10 @@ There are no accounts: anyone who can reach the server can add suites and exempl
 and then `npm run dev -w @chessalyzer/web`, which serves the UI on <http://localhost:5173> and forwards `/api`
 to `127.0.0.1:3001`.
 
-The UI has three pages: the workspace at `/` (`/?fen=<FEN>` opens it on that position), all suites at
-`/suites`, and one suite at `/suites/<name>`, where its exemplars can be described, opened in the workspace or
-removed, and the suite renamed or deleted. They are routed in the browser: Vite's dev server, and the `web`
+The UI has four pages: the workspace at `/` (`/?fen=<FEN>` opens it on that position), all suites at
+`/suites`, one suite at `/suites/<name>`, where its exemplars can be described, opened in the workspace or
+removed, and the suite renamed or deleted, and one exemplar at `/suites/<name>/exemplars/<FEN>`, where checks
+are added by playing their moves on the board. They are routed in the browser: Vite's dev server, and the `web`
 image's `packages/web/Caddyfile`, answer any other path with `index.html`.
 
 ## Deploy

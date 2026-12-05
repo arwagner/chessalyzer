@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+	exemplarHref,
 	parseRoute,
 	SUITES_HREF,
 	suiteHref,
@@ -27,6 +28,17 @@ describe("parseRoute", () => {
 			page: "suite",
 			name: "Back rank/2",
 		});
+	});
+
+	test("/suites/:name/exemplars/:fen is one exemplar, its position decoded", () => {
+		expect(parseRoute(exemplarHref("Back rank", FEN))).toEqual({
+			page: "exemplar",
+			suite: "Back rank",
+			fen: FEN,
+		});
+		expect(exemplarHref("Tactics", FEN)).toBe(
+			`/suites/Tactics/exemplars/${encodeURIComponent(FEN)}`,
+		);
 	});
 
 	test("anything else is not found, including a malformed suite name", () => {

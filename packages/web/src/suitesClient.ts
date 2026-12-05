@@ -1,3 +1,4 @@
+import type { Check } from "@chessalyzer/core";
 import { asRecord, errorMessage, type FetchFn, thrownMessage } from "./http.ts";
 
 export type SuiteSummary = {
@@ -5,9 +6,14 @@ export type SuiteSummary = {
 	readonly exemplarCount: number;
 };
 
+/** A check as the server keeps it, with the id that deletes it. */
+export type StoredCheck = Check & { readonly id: number };
+
 export type Exemplar = {
 	readonly fen: string;
 	readonly description: string | null;
+	/** In the order they were added. */
+	readonly checks: readonly StoredCheck[];
 };
 
 export type Suite = {
@@ -81,21 +87,21 @@ export async function addExemplar(
 	);
 }
 
-/** `null` clears the description. */
+/** `null` clears the description. Gives back the description as the server kept it, trimmed. */
 export async function describeExemplar(
 	suite: string,
 	fen: string,
 	description: string | null,
 	fetchFn: FetchFn,
-): Promise<SuitesOutcome<Exemplar>> {
+): Promise<SuitesOutcome<string | null>> {
 	const outcome = await call(fetchFn, "PATCH", exemplarPath(suite, fen), {
 		description,
 	});
 	if (!outcome.ok) return outcome;
-	const exemplar = asRecord(outcome.value)?.exemplar;
-	return isExemplar(exemplar)
-		? { ok: true, value: exemplar }
-		: { ok: false, message: "server responded without the exemplar" };
+	const kept = asRecord(asRecord(outcome.value)?.exemplar)?.description;
+	return kept === null || typeof kept === "string"
+		? { ok: true, value: kept }
+		: { ok: false, message: "server responded without the description" };
 }
 
 export async function removeExemplar(
@@ -104,6 +110,36 @@ export async function removeExemplar(
 	fetchFn: FetchFn,
 ): Promise<SuitesOutcome<undefined>> {
 	return done(await call(fetchFn, "DELETE", exemplarPath(suite, fen)));
+}
+
+export async function addCheck(
+	suite: string,
+	fen: string,
+	check: Check,
+	fetchFn: FetchFn,
+): Promise<SuitesOutcome<StoredCheck>> {
+	const outcome = await call(
+		fetchFn,
+		"POST",
+		`${exemplarPath(suite, fen)}/checks`,
+		check,
+	);
+	if (!outcome.ok) return outcome;
+	const stored = asRecord(outcome.value)?.check;
+	return isStoredCheck(stored)
+		? { ok: true, value: stored }
+		: { ok: false, message: "server responded without the check" };
+}
+
+export async function deleteCheck(
+	suite: string,
+	fen: string,
+	id: number,
+	fetchFn: FetchFn,
+): Promise<SuitesOutcome<undefined>> {
+	return done(
+		await call(fetchFn, "DELETE", `${exemplarPath(suite, fen)}/checks/${id}`),
+	);
 }
 
 const suitePath = (name: string) =>
@@ -160,7 +196,18 @@ function isExemplar(value: unknown): value is Exemplar {
 	const record = asRecord(value);
 	return (
 		typeof record?.fen === "string" &&
-		(record.description === null || typeof record.description === "string")
+		(record.description === null || typeof record.description === "string") &&
+		Array.isArray(record.checks) &&
+		record.checks.every(isStoredCheck)
+	);
+}
+
+/** Only the shape: the server read the check against its position before keeping it. */
+function isStoredCheck(value: unknown): value is StoredCheck {
+	const record = asRecord(value);
+	return (
+		typeof record?.id === "number" &&
+		(record.kind === "variation" || record.kind === "chosen-move")
 	);
 }
 

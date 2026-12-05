@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
 import type { FetchFn } from "../src/http.ts";
 import {
+	addCheck,
 	addExemplar,
 	createSuite,
+	deleteCheck,
 	deleteSuite,
 	describeExemplar,
 	getSuite,
@@ -129,7 +131,15 @@ describe("getSuite", () => {
 	test("GETs the suite by its encoded name and gives back its exemplars", async () => {
 		const suite = {
 			name: "Back rank",
-			exemplars: [{ fen: FEN, description: null }],
+			exemplars: [
+				{
+					fen: FEN,
+					description: null,
+					checks: [
+						{ id: 4, kind: "chosen-move", move: "Ra8#", iterations: "every" },
+					],
+				},
+			],
 		};
 		const { fetchFn, calls } = stub(200, { suite });
 		expect(await getSuite("Back rank", fetchFn)).toEqual({
@@ -195,7 +205,7 @@ describe("describeExemplar", () => {
 		const { fetchFn, calls } = stub(200, { exemplar });
 		expect(await describeExemplar("Tactics", FEN, "Ra8#", fetchFn)).toEqual({
 			ok: true,
-			value: exemplar,
+			value: "Ra8#",
 		});
 		expect(calls).toEqual([
 			{
@@ -217,6 +227,44 @@ describe("removeExemplar", () => {
 			return new Response(null, { status: 204 });
 		};
 		expect(await removeExemplar("Tactics", FEN, fetchFn)).toEqual({
+			ok: true,
+			value: undefined,
+		});
+	});
+});
+
+describe("addCheck", () => {
+	test("POSTs the check to the exemplar's checks and gives back the stored check", async () => {
+		const check = {
+			kind: "variation",
+			moves: ["Ra8#"],
+			iterations: { depth: 1 },
+		} as const;
+		const { fetchFn, calls } = stub(201, { check: { id: 7, ...check } });
+		expect(await addCheck("Tactics", FEN, check, fetchFn)).toEqual({
+			ok: true,
+			value: { id: 7, ...check },
+		});
+		expect(calls).toEqual([
+			{
+				url: `/api/suites/Tactics/exemplars/${FEN_PATH}/checks`,
+				method: "POST",
+				body: check,
+			},
+		]);
+	});
+});
+
+describe("deleteCheck", () => {
+	test("DELETEs the check by id", async () => {
+		const fetchFn: FetchFn = async (url, init) => {
+			expect([url, init.method]).toEqual([
+				`/api/suites/Tactics/exemplars/${FEN_PATH}/checks/7`,
+				"DELETE",
+			]);
+			return new Response(null, { status: 204 });
+		};
+		expect(await deleteCheck("Tactics", FEN, 7, fetchFn)).toEqual({
 			ok: true,
 			value: undefined,
 		});

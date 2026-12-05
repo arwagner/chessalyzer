@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { App, START_FEN } from "./App.tsx";
+import { ExemplarPage } from "./ExemplarPage.tsx";
 import type { FetchFn } from "./http.ts";
 import { Link, type Navigation, NavigationContext } from "./navigation.tsx";
 import {
@@ -29,6 +30,14 @@ export function Site({ fetchFn, navigation, confirm }: SiteProps) {
 				<App key={href} fetchFn={fetchFn} initialFen={route.fen ?? START_FEN} />
 			) : route.page === "suites" ? (
 				<SuitesPage fetchFn={fetchFn} />
+			) : route.page === "exemplar" ? (
+				<ExemplarPage
+					key={href}
+					suite={route.suite}
+					fen={route.fen}
+					fetchFn={fetchFn}
+					confirm={confirm}
+				/>
 			) : route.page === "suite" ? (
 				<SuitePage
 					key={route.name}
@@ -68,7 +77,9 @@ function Masthead({ route }: { readonly route: Route }) {
 					<Link
 						href={SUITES_HREF}
 						aria-current={current(
-							route.page === "suites" || route.page === "suite",
+							route.page === "suites" ||
+								route.page === "suite" ||
+								route.page === "exemplar",
 						)}
 					>
 						Suites

@@ -1,13 +1,14 @@
-import { type FocusEvent, type KeyboardEvent, useRef, useState } from "react";
+import { useState } from "react";
 import { BoardSquares } from "./Board.tsx";
+import { checkText } from "./checkText.ts";
+import { DescriptionEditor } from "./DescriptionEditor.tsx";
 import type { FetchFn } from "./http.ts";
 import { Link } from "./navigation.tsx";
-import { workspaceHref } from "./routes.ts";
-import {
-	describeExemplar,
-	type Exemplar,
-	removeExemplar,
-} from "./suitesClient.ts";
+import { exemplarHref, workspaceHref } from "./routes.ts";
+import { type Exemplar, removeExemplar } from "./suitesClient.ts";
+
+// More would make cards in one row very different heights; the exemplar's page lists them all.
+const CHECKS_SHOWN = 3;
 
 export type ExemplarCardProps = {
 	/** The card's accessible name. */
@@ -15,69 +16,51 @@ export type ExemplarCardProps = {
 	readonly suite: string;
 	readonly exemplar: Exemplar;
 	readonly fetchFn: FetchFn;
-	readonly onDescribed: (exemplar: Exemplar) => void;
+	readonly confirm: (message: string) => boolean;
+	readonly onDescribed: (description: string | null) => void;
 	readonly onRemoved: () => void;
 };
+
+/**
+ * Whether to go ahead with removing an exemplar. One without checks is cheap to add again, so only one
+ * with checks asks.
+ */
+export function confirmRemoval(
+	exemplar: Exemplar,
+	confirm: (message: string) => boolean,
+): boolean {
+	const count = exemplar.checks.length;
+	return (
+		count === 0 ||
+		confirm(
+			`Remove this exemplar and its ${count} ${count === 1 ? "check" : "checks"}?`,
+		)
+	);
+}
 
 export function ExemplarCard({
 	label,
 	suite,
 	exemplar,
 	fetchFn,
+	confirm,
 	onDescribed,
 	onRemoved,
 }: ExemplarCardProps) {
-	// null while not editing the description.
-	const [draft, setDraft] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	// Enter and Escape both close the field by blurring it, so leaving it is the one place an edit ends; this
-	// tells that blur whether to save.
-	const abandoning = useRef(false);
-
-	async function save(text: string): Promise<void> {
-		setDraft(null);
-		const trimmed = text.trim();
-		const description = trimmed === "" ? null : trimmed;
-		if (description === exemplar.description) return;
-		setBusy(true);
-		const described = await describeExemplar(
-			suite,
-			exemplar.fen,
-			description,
-			fetchFn,
-		);
-		setBusy(false);
-		if (described.ok) onDescribed(described.value);
-		else setError(described.message);
-	}
-
-	function onKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
-		if (event.key === "Enter") {
-			event.preventDefault();
-			event.currentTarget.blur();
-		} else if (event.key === "Escape") {
-			abandoning.current = true;
-			event.currentTarget.blur();
-		}
-	}
-
-	function onBlur(event: FocusEvent<HTMLInputElement>): void {
-		if (abandoning.current) {
-			abandoning.current = false;
-			setDraft(null);
-		} else {
-			void save(event.currentTarget.value);
-		}
-	}
 
 	async function remove(): Promise<void> {
+		if (!confirmRemoval(exemplar, confirm)) return;
 		setBusy(true);
 		const removed = await removeExemplar(suite, exemplar.fen, fetchFn);
 		setBusy(false);
 		if (removed.ok) onRemoved();
 		else setError(removed.message);
 	}
+
+	const shown = exemplar.checks.slice(0, CHECKS_SHOWN);
+	const more = exemplar.checks.length - shown.length;
 
 	return (
 		<li className="exemplar-card panel" aria-label={label}>
@@ -89,41 +72,36 @@ export function ExemplarCard({
 				<BoardSquares fen={exemplar.fen} />
 			</Link>
 			<code className="exemplar-fen">{exemplar.fen}</code>
-			{draft === null ? (
+			<DescriptionEditor
+				suite={suite}
+				fen={exemplar.fen}
+				description={exemplar.description}
+				fetchFn={fetchFn}
+				onDescribed={onDescribed}
+			/>
+			<div className="checks">
+				{shown.length === 0 ? (
+					<p className="muted">No checks</p>
+				) : (
+					<ul aria-label="Checks">
+						{shown.map((check) => (
+							<li key={check.id}>{checkText(check)}</li>
+						))}
+					</ul>
+				)}
+				{more > 0 && <p className="muted">+{more} more</p>}
+			</div>
+			<div className="card-actions">
+				<Link href={exemplarHref(suite, exemplar.fen)}>Checks</Link>
 				<button
-					className={
-						exemplar.description === null ? "description empty" : "description"
-					}
+					className="link-button"
 					type="button"
 					disabled={busy}
-					onClick={() => {
-						setDraft(exemplar.description ?? "");
-						setError(null);
-					}}
+					onClick={remove}
 				>
-					{exemplar.description ?? "Add a description"}
+					Remove
 				</button>
-			) : (
-				<input
-					aria-label="Description"
-					// biome-ignore lint/a11y/noAutofocus: the editor just asked to edit this field
-					autoFocus
-					value={draft}
-					maxLength={500}
-					onChange={(e) => setDraft(e.target.value)}
-					onKeyDown={onKeyDown}
-					onBlur={onBlur}
-				/>
-			)}
-			<p className="checks muted">No checks</p>
-			<button
-				className="link-button"
-				type="button"
-				disabled={busy}
-				onClick={remove}
-			>
-				Remove
-			</button>
+			</div>
 			{error !== null && (
 				<p className="error" role="alert">
 					{error}

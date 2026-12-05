@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import type { FetchFn } from "../src/http.ts";
-import { workspaceHref } from "../src/routes.ts";
+import { exemplarHref, workspaceHref } from "../src/routes.ts";
 import { Site } from "../src/Site.tsx";
 import {
 	type FakeSuites,
@@ -46,8 +46,8 @@ function tactics(): FakeSuites {
 		[
 			"Tactics",
 			[
-				{ fen: MATE, description: "Ra8 mates" },
-				{ fen: START, description: null },
+				{ fen: MATE, description: "Ra8 mates", checks: [] },
+				{ fen: START, description: null, checks: [] },
 			],
 		],
 	]);
@@ -322,5 +322,65 @@ describe("suite page", () => {
 		expect(
 			screen.getByRole("heading", { level: 1, name: "Tactics" }),
 		).toBeTruthy();
+	});
+
+	test("a card shows up to three checks, then how many more, and links to the exemplar's page", async () => {
+		const suites = tactics();
+		const [first] = suites.get("Tactics") ?? [];
+		if (first === undefined) throw new Error("no exemplar");
+		suites.set("Tactics", [
+			{
+				...first,
+				checks: [1, 2, 3, 4, 5].map((depth) => ({
+					id: depth,
+					kind: "chosen-move" as const,
+					move: "Ra8#",
+					iterations: { depth },
+				})),
+			},
+		]);
+		const navigation = site("/suites/Tactics", suites);
+		const card1 = await card(1);
+
+		expect(
+			within(card1)
+				.getAllByRole("listitem")
+				.map((li) => li.textContent),
+		).toEqual([
+			"chooses Ra8# · depth 1 iteration",
+			"chooses Ra8# · depth 2 iteration",
+			"chooses Ra8# · depth 3 iteration",
+		]);
+		expect(within(card1).getByText("+2 more")).toBeTruthy();
+		fireEvent.click(within(card1).getByRole("link", { name: "Checks" }));
+		expect(navigation.current()).toBe(exemplarHref("Tactics", MATE));
+	});
+
+	test("removing an exemplar with checks asks first, and keeps it if the editor backs out", async () => {
+		const suites = tactics();
+		const [first] = suites.get("Tactics") ?? [];
+		if (first === undefined) throw new Error("no exemplar");
+		suites.set("Tactics", [
+			{
+				...first,
+				checks: [
+					{ id: 1, kind: "chosen-move", move: "Ra8#", iterations: "every" },
+				],
+			},
+		]);
+		const asked: string[] = [];
+		site("/suites/Tactics", suites, {
+			confirm: (message) => {
+				asked.push(message);
+				return false;
+			},
+		});
+
+		fireEvent.click(
+			within(await card(1)).getByRole("button", { name: "Remove" }),
+		);
+
+		expect(asked).toEqual(["Remove this exemplar and its 1 check?"]);
+		expect(suites.get("Tactics")).toHaveLength(1);
 	});
 });

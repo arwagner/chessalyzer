@@ -179,9 +179,12 @@ export function SuitePage({ name, fetchFn, confirm }: SuitePageProps) {
 							suite={name}
 							exemplar={exemplar}
 							fetchFn={fetchFn}
-							onDescribed={(described) =>
+							confirm={confirm}
+							onDescribed={(description) =>
 								updateExemplars((all) =>
-									all.map((e) => (e.fen === described.fen ? described : e)),
+									all.map((e) =>
+										e.fen === exemplar.fen ? { ...e, description } : e,
+									),
 								)
 							}
 							onRemoved={() =>

@@ -10,6 +10,8 @@ function json(status: number, body: unknown): Response {
 	});
 }
 
+let nextCheckId = 1;
+
 /** A stand-in for the server's suite routes over a map, so a test can set up suites and check what changed. */
 export function fakeSuitesServer(suites: FakeSuites): FetchFn {
 	const summary = (name: string) => ({
@@ -18,9 +20,10 @@ export function fakeSuitesServer(suites: FakeSuites): FetchFn {
 	});
 	return async (url, init) => {
 		const body = init.body === undefined ? {} : JSON.parse(init.body);
-		const [, suiteSegment, rest, fenSegment] =
-			/^\/api\/suites(?:\/([^/]+)(\/exemplars(?:\/([^/]+))?)?)?$/.exec(url) ??
-			[];
+		const [, suiteSegment, rest, fenSegment, checkSegment] =
+			/^\/api\/suites(?:\/([^/]+)(\/exemplars(?:\/([^/]+)(?:\/checks(?:\/(\d+))?)?)?)?)?$/.exec(
+				url,
+			) ?? [];
 		const name =
 			suiteSegment === undefined ? undefined : decodeURIComponent(suiteSegment);
 		if (name === undefined) {
@@ -56,20 +59,38 @@ export function fakeSuitesServer(suites: FakeSuites): FetchFn {
 			return json(200, { suite: summary(body.name) });
 		}
 		if (fenSegment === undefined) {
-			exemplars.push({ fen: body.fen, description: body.description ?? null });
+			exemplars.push({
+				fen: body.fen,
+				description: body.description ?? null,
+				checks: [],
+			});
 			return json(201, { suite: summary(name) });
 		}
 		const fen = decodeURIComponent(fenSegment);
 		const index = exemplars.findIndex((e) => e.fen === fen);
-		if (index === -1)
+		const found = exemplars[index];
+		if (found === undefined) {
 			return json(404, { error: `that position is not in ${name}` });
+		}
+		if (url.includes("/checks")) {
+			if (init.method === "POST") {
+				const check = { id: nextCheckId++, ...body };
+				exemplars[index] = { ...found, checks: [...found.checks, check] };
+				return json(201, { check });
+			}
+			const id = Number(checkSegment);
+			exemplars[index] = {
+				...found,
+				checks: found.checks.filter((c) => c.id !== id),
+			};
+			return new Response(null, { status: 204 });
+		}
 		if (init.method === "DELETE") {
 			exemplars.splice(index, 1);
 			return new Response(null, { status: 204 });
 		}
-		const exemplar = { fen, description: body.description };
-		exemplars[index] = exemplar;
-		return json(200, { exemplar });
+		exemplars[index] = { ...found, description: body.description };
+		return json(200, { exemplar: { fen, description: body.description } });
 	};
 }
 
