@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { checkKey, parseCheck } from "../src/check.ts";
+import type { Node } from "../src/analysis.ts";
+import { checkKey, checkPasses, parseCheck } from "../src/check.ts";
 import { parsed, START } from "./fixtures.ts";
 
 const BACK_RANK = parsed("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1");
@@ -99,5 +100,63 @@ describe("checkKey", () => {
 			checkKey({ kind: "chosen-move", move: "e4" }),
 		]);
 		expect(keys.size).toBe(4);
+	});
+});
+
+describe("checkPasses", () => {
+	const fen = START;
+	const leaf = (id: number, move: string, pruned = false): Node => ({
+		id,
+		fen,
+		move,
+		depth: null,
+		evaluation: null,
+		pruned,
+		children: [],
+	});
+	const root: Node = {
+		...leaf(0, "", false),
+		move: null,
+		children: [
+			{ ...leaf(1, "e4"), children: [leaf(2, "e5"), leaf(3, "c5", true)] },
+			leaf(4, "d4"),
+		],
+	};
+	const analysis = { root, chosenMove: "e4" };
+
+	test("a variation passes when its moves are in the tree from the root, and may stop short of a leaf", () => {
+		expect(
+			checkPasses({ kind: "variation", moves: ["e4", "e5"] }, analysis),
+		).toBe(true);
+		expect(checkPasses({ kind: "variation", moves: ["e4"] }, analysis)).toBe(
+			true,
+		);
+	});
+
+	test("a variation fails when a move is missing or its node was pruned", () => {
+		expect(
+			checkPasses({ kind: "variation", moves: ["d4", "d5"] }, analysis),
+		).toBe(false);
+		expect(
+			checkPasses({ kind: "variation", moves: ["e4", "c5"] }, analysis),
+		).toBe(false);
+		expect(checkPasses({ kind: "variation", moves: ["Nf3"] }, analysis)).toBe(
+			false,
+		);
+	});
+
+	test("a chosen move passes when it is the analysis's chosen move", () => {
+		expect(checkPasses({ kind: "chosen-move", move: "e4" }, analysis)).toBe(
+			true,
+		);
+		expect(checkPasses({ kind: "chosen-move", move: "d4" }, analysis)).toBe(
+			false,
+		);
+		expect(
+			checkPasses(
+				{ kind: "chosen-move", move: "e4" },
+				{ root, chosenMove: null },
+			),
+		).toBe(false);
 	});
 });

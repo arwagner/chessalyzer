@@ -1,3 +1,4 @@
+import type { Node } from "./analysis.ts";
 import { type Position, readMove } from "./position.ts";
 
 export type Check =
@@ -75,4 +76,23 @@ function readLine(
 
 function fail(error: string): { ok: false; error: string } {
 	return { ok: false, error };
+}
+
+/**
+ * Whether an analysis, as far as it has got, has what the check requires: a variation's moves from the root,
+ * none of their nodes pruned (it may go on past them), or the chosen move. An analysis the budget ran out on
+ * fails every check, so a caller with a finished flag checks that first.
+ */
+export function checkPasses(
+	check: Check,
+	analysis: { readonly root: Node; readonly chosenMove: string | null },
+): boolean {
+	if (check.kind === "chosen-move") return analysis.chosenMove === check.move;
+	let at = analysis.root;
+	for (const move of check.moves) {
+		const next = at.children.find((c) => c.move === move);
+		if (next === undefined || next.pruned) return false;
+		at = next;
+	}
+	return true;
 }
