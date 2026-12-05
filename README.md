@@ -100,7 +100,11 @@ to `127.0.0.1:3001`.
 
 The UI has six pages: the workspace at `/` (`/?fen=<FEN>` opens it on that position), where an analysis can be
 stepped through iteration by iteration; all engines at `/engines`; one engine at `/engines/<name>`, whose rules
-are edited, reordered (by dragging or the arrows) and saved as they change; all suites at
+are edited, reordered (by dragging or the arrows) and saved as they change, which steps through the engine
+on a position one iteration at a time in the browser (core's `createStepper`, the same loop `analyze` runs,
+with no budget; the rules are locked meanwhile), and which runs the engine over the suites picked, one
+exemplar at a time, showing each exemplar's checks passed (core's `checkPasses`; an unfinished analysis
+fails them all) and visited nodes. Results are not kept; all suites at
 `/suites`, one suite at `/suites/<name>`, where its exemplars can be described, opened in the workspace or
 removed, and the suite renamed or deleted, and one exemplar at `/suites/<name>/<number>`. The
 workspace and exemplar boards are set up by dragging pieces around, onto them from a tray and off them; on

@@ -7,7 +7,13 @@ import {
 	MAX_PARTS_PER_RULE,
 	type Prerequisite,
 } from "@chessalyzer/core";
-import { type DragEvent, useEffect, useRef, useState } from "react";
+import {
+	type DragEvent,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { confirmEngineDeletion } from "./EnginesPage.tsx";
 import {
 	deleteEngine,
@@ -30,6 +36,12 @@ import {
 	prerequisiteText,
 	ruleText,
 } from "./ruleText.ts";
+import {
+	type LoadedExemplar,
+	type RuleMarks,
+	StepThrough,
+} from "./StepThrough.tsx";
+import { SuiteRun } from "./SuiteRun.tsx";
 
 export type EnginePageProps = {
 	readonly name: string;
@@ -109,6 +121,16 @@ function EngineView({
 	// The rule being dragged to a new place.
 	const [dragging, setDragging] = useState<number | null>(null);
 	const engine = useAutosavedEngine(initial, fetchFn);
+	const [stepping, setStepping] = useState(false);
+	const [marks, setMarks] = useState<RuleMarks>({ last: null, next: null });
+	const [running, setRunning] = useState(false);
+	const [load, setLoad] = useState<LoadedExemplar | null>(null);
+	// Stepping and running both read the rules as they stand, so the rules hold still while either goes on.
+	const locked = stepping || running;
+	const onSession = useCallback((active: boolean, next: RuleMarks) => {
+		setStepping(active);
+		setMarks(next);
+	}, []);
 
 	async function rename(to: string | null): Promise<string | null> {
 		if (to === null) return null;
@@ -130,7 +152,9 @@ function EngineView({
 		else setError(deleted.message);
 	}
 
-	const change = (next: Engine) => engine.edit(next);
+	const change = (next: Engine) => {
+		if (!locked) engine.edit(next);
+	};
 	const replace = (i: number, rule: Component) =>
 		change(engine.components.map((r, j) => (j === i ? rule : r)));
 
@@ -191,6 +215,10 @@ function EngineView({
 				<p className="panel-body muted engine-help">
 					The engine tries its rules on the current node, again and again, and
 					the first that matches acts. When none matches, the analysis is done.
+					{locked &&
+						(stepping
+							? " The rules are held still while you step through."
+							: " The rules are held still while the engine runs on suites.")}
 				</p>
 				{engine.components.length === 0 ? (
 					<p className="panel-body muted">No rules yet.</p>
@@ -201,8 +229,16 @@ function EngineView({
 								// The list is the engine's own order, edited only here.
 								// biome-ignore lint/suspicious/noArrayIndexKey: rules have no identity besides their place
 								key={i}
-								draggable={editing === null}
-								className={dragging === i ? "dragging" : undefined}
+								draggable={editing === null && !locked}
+								className={
+									[
+										dragging === i && "dragging",
+										marks.last === i && "matched-last",
+										marks.next === i && "matches-next",
+									]
+										.filter(Boolean)
+										.join(" ") || undefined
+								}
 								onDragStart={(event) => {
 									event.dataTransfer?.setData("text/plain", String(i + 1));
 									setDragging(i);
@@ -222,13 +258,19 @@ function EngineView({
 									) : (
 										<span className="rule-text">{ruleText(rule)}</span>
 									)}
+									{marks.last === i && (
+										<span className="rule-mark last">Matched last</span>
+									)}
+									{marks.next === i && (
+										<span className="rule-mark next">Matches next</span>
+									)}
 								</div>
 								<span className="rule-actions">
 									<button
 										className="link-button"
 										type="button"
 										aria-label={`${editing === i ? "Done with" : "Edit"} rule ${i + 1}`}
-										disabled={editing !== null && editing !== i}
+										disabled={locked || (editing !== null && editing !== i)}
 										onClick={() => setEditing(editing === i ? null : i)}
 									>
 										{editing === i ? "Done" : "Edit"}
@@ -237,7 +279,7 @@ function EngineView({
 										className="link-button"
 										type="button"
 										aria-label={`Move rule ${i + 1} up`}
-										disabled={i === 0}
+										disabled={locked || i === 0}
 										onClick={() => move(i, i - 1)}
 									>
 										↑
@@ -246,7 +288,7 @@ function EngineView({
 										className="link-button"
 										type="button"
 										aria-label={`Move rule ${i + 1} down`}
-										disabled={i === engine.components.length - 1}
+										disabled={locked || i === engine.components.length - 1}
 										onClick={() => move(i, i + 1)}
 									>
 										↓
@@ -255,6 +297,7 @@ function EngineView({
 										className="link-button"
 										type="button"
 										aria-label={`Delete rule ${i + 1}`}
+										disabled={locked}
 										onClick={() => {
 											change(engine.components.filter((_, j) => j !== i));
 											setEditing(null);
@@ -271,7 +314,7 @@ function EngineView({
 					<button
 						className="secondary"
 						type="button"
-						disabled={engine.components.length >= MAX_COMPONENTS}
+						disabled={locked || engine.components.length >= MAX_COMPONENTS}
 						onClick={() => {
 							change([...engine.components, RULE]);
 							setEditing(engine.components.length);
@@ -281,6 +324,25 @@ function EngineView({
 					</button>
 				</div>
 			</section>
+			<StepThrough
+				components={engine.components}
+				fetchFn={fetchFn}
+				load={load}
+				onSession={onSession}
+			/>
+			<SuiteRun
+				engine={name}
+				components={engine.components}
+				fetchFn={fetchFn}
+				flush={engine.flush}
+				onRunning={setRunning}
+				onStepThrough={(exemplar) => {
+					setLoad(exemplar);
+					document
+						.getElementById("step-heading")
+						?.scrollIntoView?.({ behavior: "smooth" });
+				}}
+			/>
 		</main>
 	);
 }
@@ -433,6 +495,8 @@ type AutosavedEngine = {
 	>;
 	/** "Saved", or why not. Empty before the first edit. */
 	readonly status: string;
+	/** Settles once every edit so far has been sent. */
+	readonly flush: () => Promise<void>;
 };
 
 /**
@@ -479,6 +543,9 @@ function useAutosavedEngine(
 			setComponents(next);
 			queued.current = next;
 			void send();
+		},
+		flush: async () => {
+			await sending.current;
 		},
 		async rename(to) {
 			await sending.current;
