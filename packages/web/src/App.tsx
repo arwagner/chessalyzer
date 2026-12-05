@@ -2,7 +2,6 @@ import {
 	type Analysis,
 	analysisDepth,
 	type Engine,
-	findNode,
 	stateAfter,
 	visitedNodeCount,
 } from "@chessalyzer/core";
@@ -20,8 +19,8 @@ import {
 	toggleNode,
 } from "./iterationTree.ts";
 import { Link } from "./navigation.tsx";
+import { iterationText } from "./replayText.ts";
 import { ENGINES_HREF } from "./routes.ts";
-import { ruleText } from "./ruleText.ts";
 
 export const START_FEN =
 	"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -38,21 +37,6 @@ type Shown = {
 	readonly expanded: Expanded;
 	readonly selected: number;
 };
-
-/** What happened in the `step`th iteration, counting from 1, in words. */
-function iterationText(shown: Shown): string {
-	const { analysis, components, step } = shown;
-	if (step === 0)
-		return "Before the first iteration: the root is the current node.";
-	const iteration = analysis.iterations[step - 1];
-	if (iteration === undefined) return "";
-	const at = findNode(analysis.root, iteration.node)?.move ?? "the root";
-	if (iteration.rule === null) {
-		return `No rule matched at ${at}, so the analysis is done.`;
-	}
-	const rule = components[iteration.rule];
-	return `Rule ${iteration.rule + 1} matched at ${at}${rule ? `: ${ruleText(rule)}` : ""}`;
-}
 
 export type AppProps = {
 	/** The network, passed in so tests can stand in for the server. */
@@ -305,7 +289,11 @@ export function App({ fetchFn, initialFen = START_FEN }: AppProps) {
 										onChange={(e) => step(Number(e.target.value))}
 									/>
 									<p className="muted replay-text" aria-live="polite">
-										{iterationText(shown)}
+										{iterationText(
+											shown.analysis,
+											shown.components,
+											shown.step,
+										)}
 									</p>
 								</div>
 								<IterationTree
