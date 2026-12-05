@@ -1,5 +1,5 @@
 import type { Check } from "@chessalyzer/core";
-import { asRecord, errorMessage, type FetchFn, thrownMessage } from "./http.ts";
+import { asRecord, call, type FetchFn, type Outcome } from "./http.ts";
 
 export type SuiteSummary = {
 	readonly name: string;
@@ -24,10 +24,7 @@ export type Suite = {
 	readonly exemplars: readonly Exemplar[];
 };
 
-/** Never thrown: every failure is a message the UI can show as it is. */
-export type SuitesOutcome<T> =
-	| { readonly ok: true; readonly value: T }
-	| { readonly ok: false; readonly message: string };
+export type SuitesOutcome<T> = Outcome<T>;
 
 const SUITES_PATH = "/api/suites";
 
@@ -174,36 +171,6 @@ const exemplarPath = (suite: string, number: number) =>
 	`${suitePath(suite)}/exemplars/${number}`;
 
 /** The parsed body of a successful response, or the message of a failed one. */
-async function call(
-	fetchFn: FetchFn,
-	method: string,
-	url: string,
-	body?: unknown,
-): Promise<SuitesOutcome<unknown>> {
-	let response: Response;
-	try {
-		response = await fetchFn(url, {
-			method,
-			headers: { "content-type": "application/json" },
-			...(body === undefined ? {} : { body: JSON.stringify(body) }),
-		});
-	} catch (error) {
-		return { ok: false, message: thrownMessage(error) };
-	}
-	let parsed: unknown;
-	try {
-		parsed = await response.json();
-	} catch {
-		parsed = undefined;
-	}
-	return response.ok
-		? { ok: true, value: parsed }
-		: {
-				ok: false,
-				message: errorMessage(parsed) ?? `server responded ${response.status}`,
-			};
-}
-
 function suiteOf(outcome: SuitesOutcome<unknown>): SuitesOutcome<SuiteSummary> {
 	if (!outcome.ok) return outcome;
 	const suite = asRecord(outcome.value)?.suite;
