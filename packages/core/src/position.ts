@@ -52,6 +52,47 @@ export function legalMoves(position: Position): string[] {
 	return board(position).moves().sort();
 }
 
+/** A legal move with the squares it goes between, for a board the editor moves pieces on. */
+export type BoardMove = {
+	readonly san: string;
+	/** Square names such as `e2`. */
+	readonly from: string;
+	readonly to: string;
+	/** The piece a pawn becomes, lowercase; null unless promoting. */
+	readonly promotion: "q" | "r" | "b" | "n" | null;
+};
+
+/** Sorted by SAN, as `legalMoves` is. */
+export function boardMoves(position: Position): BoardMove[] {
+	return board(position)
+		.moves({ verbose: true })
+		.map((m) => ({
+			san: m.san,
+			from: m.from,
+			to: m.to,
+			promotion: (m.promotion ?? null) as BoardMove["promotion"],
+		}))
+		.sort((a, b) => (a.san < b.san ? -1 : a.san > b.san ? 1 : 0));
+}
+
+export type ReadMoveResult =
+	| { readonly ok: true; readonly san: string; readonly position: Position }
+	| { readonly ok: false; readonly error: string };
+
+/**
+ * Reads a move the editor wrote, leniently as to check and mate marks, and gives it back as the SAN this
+ * code writes, so "Ra8" and "Ra8#" are the same move. Editor input, so a bad move is a value, not a throw.
+ */
+export function readMove(position: Position, move: string): ReadMoveResult {
+	const chess = board(position);
+	try {
+		const played = chess.move(move);
+		return { ok: true, san: played.san, position: chess.fen() as Position };
+	} catch {
+		return { ok: false, error: `${move} is not a legal move here` };
+	}
+}
+
 /** `san` must be one of `legalMoves(position)`; anything else is a caller bug, so it throws. */
 export function play(position: Position, san: string): Position {
 	const chess = board(position);

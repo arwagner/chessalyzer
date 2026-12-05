@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
 import {
+	boardMoves,
 	legalMoves,
 	parsePosition,
 	play,
+	readMove,
 	sideToMove,
 	status,
 } from "../src/position.ts";
@@ -94,5 +96,50 @@ describe("status", () => {
 		["draw", BARE_KINGS],
 	])("reports %s", (expected, fen) => {
 		expect(status(parsed(fen))).toBe(expected);
+	});
+});
+
+describe("boardMoves", () => {
+	test("gives each legal move's squares alongside its SAN", () => {
+		const moves = boardMoves(START);
+		expect(moves).toHaveLength(20);
+		expect(moves).toContainEqual({
+			san: "Nf3",
+			from: "g1",
+			to: "f3",
+			promotion: null,
+		});
+	});
+
+	test("a promotion is one move per piece, on the same squares", () => {
+		const promoting = parsed("8/P6k/8/8/8/8/8/K7 w - - 0 1");
+		expect(boardMoves(promoting).filter((m) => m.from === "a7")).toEqual([
+			{ san: "a8=B", from: "a7", to: "a8", promotion: "b" },
+			{ san: "a8=N", from: "a7", to: "a8", promotion: "n" },
+			{ san: "a8=Q", from: "a7", to: "a8", promotion: "q" },
+			{ san: "a8=R", from: "a7", to: "a8", promotion: "r" },
+		]);
+	});
+});
+
+describe("readMove", () => {
+	test("reads a move as SAN normalized, with the position it leads to", () => {
+		const backRank = parsed("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1");
+		expect(readMove(backRank, "Ra8")).toEqual({
+			ok: true,
+			san: "Ra8#",
+			position: play(backRank, "Ra8#"),
+		});
+	});
+
+	test("an illegal or unreadable move is an error naming it", () => {
+		expect(readMove(START, "e5")).toEqual({
+			ok: false,
+			error: "e5 is not a legal move here",
+		});
+		expect(readMove(START, "zz")).toEqual({
+			ok: false,
+			error: "zz is not a legal move here",
+		});
 	});
 });
