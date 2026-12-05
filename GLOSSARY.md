@@ -164,6 +164,11 @@ analysis of that position satisfies every check. An engine that overruns its ana
 check of its exemplar.
 _Avoid_: puzzle, test case, problem, study position
 
+**Description**:
+Free text an editor may give an exemplar to say why it is in its suite, such as what it tests or what an
+engine must see to pass it. Optional, and not part of what an engine is judged on.
+_Avoid_: note, name, label, comment
+
 **Check**:
 One thing an exemplar requires an engine's analysis of its position to contain. For example, that the
 analysis includes the variation Bxf7 Kxf7 d4, or that it asserts the bishop on f3 is bad in a given
@@ -175,6 +180,8 @@ _Avoid_: test, expectation, criterion
 
 **Suite**:
 A named collection of exemplars that an editor maintains, for running engines over and comparing them.
+A suite holds a given position at most once, so within a suite an exemplar is known by its position. An
+exemplar's position never changes; a different position is a different exemplar.
 _Avoid_: study, set, benchmark, collection
 
 **Suite run**:
