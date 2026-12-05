@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
+	ENGINES_HREF,
+	engineHref,
 	exemplarHref,
 	parseRoute,
 	SUITES_HREF,
@@ -37,6 +39,17 @@ describe("parseRoute", () => {
 			number: 12,
 		});
 		expect(exemplarHref("simple", 1)).toBe("/suites/simple/1");
+	});
+
+	test("/engines lists the engines, and /engines/:name is one, its name decoded", () => {
+		expect(parseRoute(ENGINES_HREF)).toEqual({ page: "engines" });
+		expect(parseRoute(engineHref("a/b c"))).toEqual({
+			page: "engine",
+			name: "a/b c",
+		});
+		expect(engineHref("a b")).toBe("/engines/a%20b");
+		expect(parseRoute("/engines/a/b")).toEqual({ page: "not-found" });
+		expect(parseRoute("/engines/%E0%A4%A")).toEqual({ page: "not-found" });
 	});
 
 	test("anything else is not found, including a malformed suite name", () => {

@@ -2,8 +2,10 @@
 import {
 	type Analysis,
 	analyze,
-	deepestFinished,
+	type Engine,
+	MINIMAX,
 	parsePosition,
+	stateAfter,
 } from "@chessalyzer/core";
 import {
 	cleanup,
@@ -15,31 +17,54 @@ import {
 import { afterEach, describe, expect, test } from "vitest";
 import { App, START_FEN } from "../src/App.tsx";
 import type { FetchFn } from "../src/http.ts";
+import { NavigationContext } from "../src/navigation.tsx";
+import { memoryNavigation } from "./memoryNavigation.ts";
 
 afterEach(cleanup);
 
 const MATE_IN_ONE = "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1";
 
-function analyzed(fen: string): Analysis {
+const ENGINES = [
+	{ name: "ab", componentCount: 0 },
+	{ name: "minimax", componentCount: MINIMAX.length },
+];
+
+function analyzed(fen: string, engine: Engine = MINIMAX): Analysis {
 	const parsed = parsePosition(fen);
 	if (!parsed.ok) throw new Error(parsed.error);
-	// random's analysis is one ply deep, so the stub answers with minimax's to give the tree nodes to expand.
-	// The fake clock moves on 1 ms a reading, so 500 ms buys minimax a finished depth 2 iteration here, then
-	// an unfinished depth 3 one.
-	let now = 0;
-	return analyze(
-		parsed.position,
-		{ algorithm: "minimax", budgetMs: 500, seed: 0 },
-		{ clock: () => now++ },
-	);
+	return analyze(parsed.position, engine, 1000, { clock: () => 0 });
 }
 
-function respond(status: number, body: unknown): FetchFn {
-	return async () =>
-		new Response(JSON.stringify(body), {
-			status,
-			headers: { "content-type": "application/json" },
-		});
+function json(status: number, body: unknown): Response {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { "content-type": "application/json" },
+	});
+}
+
+/** Lists `engines`, no suites, and answers an analysis with `analysis`, recording each analysis request. */
+function server(
+	analysis: (body: Record<string, unknown>) => Response = (body) =>
+		json(200, { ...analyzed(String(body.fen)), components: MINIMAX }),
+	engines: readonly unknown[] = ENGINES,
+): { fetchFn: FetchFn; bodies: unknown[] } {
+	const bodies: unknown[] = [];
+	const fetchFn: FetchFn = async (url, init) => {
+		if (url === "/api/engines") return json(200, { engines });
+		if (url === "/api/suites") return json(200, { suites: [] });
+		const body = JSON.parse(init.body ?? "{}");
+		bodies.push(body);
+		return analysis(body);
+	};
+	return { fetchFn, bodies };
+}
+
+function workspace(fetchFn: FetchFn): void {
+	render(
+		<NavigationContext value={memoryNavigation("/")}>
+			<App fetchFn={fetchFn} />
+		</NavigationContext>,
+	);
 }
 
 function board(): HTMLElement {
@@ -52,26 +77,34 @@ function rowOf(move: string): HTMLElement {
 	return li;
 }
 
+async function engineChosen(name = "minimax"): Promise<void> {
+	await screen.findByRole("option", { name });
+	expect(screen.getByLabelText("Engine")).toHaveProperty("value", name);
+}
+
 async function submitAnalysis(
 	fetchFn: FetchFn,
 	fen = MATE_IN_ONE,
 ): Promise<void> {
-	render(<App fetchFn={fetchFn} />);
+	workspace(fetchFn);
+	await engineChosen();
 	fireEvent.change(screen.getByLabelText("FEN"), { target: { value: fen } });
 	fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
 	await screen.findByRole("list", { name: "Variations" });
 }
 
 describe("App", () => {
-	test("starts on the start position with every control the form needs", () => {
-		render(<App fetchFn={respond(500, {})} />);
+	test("starts on the start position, with the engines to pick from, minimax first", async () => {
+		workspace(server().fetchFn);
+		await engineChosen();
 
 		expect(screen.getByLabelText("FEN")).toHaveProperty("value", START_FEN);
 		expect(board().dataset.fen).toBe(START_FEN);
-		const algorithms = within(screen.getByLabelText("Algorithm")).getAllByRole(
-			"option",
-		);
-		expect(algorithms.map((o) => o.textContent)).toEqual(["random"]);
+		expect(
+			within(screen.getByLabelText("Engine"))
+				.getAllByRole("option")
+				.map((o) => o.textContent),
+		).toEqual(["ab", "minimax"]);
 		const budget = screen.getByLabelText("Budget (ms)");
 		expect(
 			within(budget)
@@ -79,11 +112,21 @@ describe("App", () => {
 				.map((o) => o.textContent),
 		).toEqual(["100", "250", "500", "1000", "2000", "5000"]);
 		expect(budget).toHaveProperty("value", "500");
-		expect(screen.getByLabelText("Seed")).toBeTruthy();
+		expect(screen.queryByLabelText("Seed")).toBeNull();
+	});
+
+	test("with no engines, it says to make one and cannot analyze", async () => {
+		workspace(server(undefined, []).fetchFn);
+		const link = await screen.findByRole("link", { name: "Make an engine" });
+		expect(link.getAttribute("href")).toBe("/engines");
+		expect(screen.getByRole("button", { name: "Analyze" })).toHaveProperty(
+			"disabled",
+			true,
+		);
 	});
 
 	test("labels the side to move as the position preview changes", () => {
-		render(<App fetchFn={respond(500, {})} />);
+		workspace(server().fetchFn);
 		// The caption's label, not the editor's switch beneath the board.
 		const caption = { selector: ".side" };
 		expect(within(board()).getByText("White to move", caption)).toBeTruthy();
@@ -95,133 +138,124 @@ describe("App", () => {
 		expect(within(board()).queryByText(/to move/, caption)).toBeNull();
 	});
 
-	test("sends the form's values to the analyze client", async () => {
-		const bodies: unknown[] = [];
-		const fetchFn: FetchFn = async (url, init) => {
-			// The suite picker asks for the suites too; only the analysis request matters here.
-			if (url === "/api/analyze") {
-				bodies.push({ url, body: JSON.parse(init.body ?? "") });
-			}
-			return respond(200, { ...analyzed(MATE_IN_ONE), seed: 9 })(url, init);
-		};
-		render(<App fetchFn={fetchFn} />);
+	test("sends the position, the engine picked and the budget", async () => {
+		const { fetchFn, bodies } = server();
+		workspace(fetchFn);
+		await engineChosen();
 		fireEvent.change(screen.getByLabelText("FEN"), {
 			target: { value: MATE_IN_ONE },
+		});
+		fireEvent.change(screen.getByLabelText("Engine"), {
+			target: { value: "ab" },
 		});
 		fireEvent.change(screen.getByLabelText("Budget (ms)"), {
 			target: { value: "2000" },
 		});
-		fireEvent.change(screen.getByLabelText("Seed"), { target: { value: "9" } });
 		fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
 		await screen.findByRole("list", { name: "Variations" });
 
 		expect(bodies).toEqual([
-			{
-				url: "/api/analyze",
-				body: {
-					fen: MATE_IN_ONE,
-					algorithm: "random",
-					budgetMs: 2000,
-					seed: 9,
-				},
-			},
+			{ fen: MATE_IN_ONE, engine: "ab", budgetMs: 2000 },
 		]);
 	});
 
-	test("expanding a node and clicking its child shows the child's position on the board", async () => {
-		const analysis = analyzed(MATE_IN_ONE);
-		await submitAnalysis(respond(200, { ...analysis, seed: 1 }));
-		expect(board().dataset.fen).toBe(MATE_IN_ONE);
+	test("shows the chosen move, evaluation, analysis depth and visited nodes", async () => {
+		await submitAnalysis(server().fetchFn);
 
-		const first = deepestFinished(analysis).root.children[0];
+		const summary = screen.getByRole("region", { name: "Summary" });
+		const value = (label: string) =>
+			within(summary).getByText(label).nextElementSibling?.textContent;
+		expect(value("Chosen move")).toBe("Ra8#");
+		expect(value("Evaluation")).toBe("99999 cp");
+		expect(value("Analysis depth")).toBe("3");
+		expect(Number(value("Visited nodes"))).toBeGreaterThan(100);
+		expect(rowOf("Ra8#").classList.contains("chosen")).toBe(true);
+	});
+
+	test("opens on the last iteration, the one no rule matched", async () => {
+		const analysis = analyzed(MATE_IN_ONE);
+		await submitAnalysis(server().fetchFn);
+
+		const count = analysis.iterations.length;
+		expect(
+			screen.getByLabelText(`Iteration ${count} of ${count}`),
+		).toHaveProperty("value", String(count));
+		expect(
+			screen.getByText("No rule matched at the root, so the analysis is done."),
+		).toBeTruthy();
+	});
+
+	test("stepping back through iterations shows the tree as each left it, with the rule that matched", async () => {
+		const analysis = analyzed(MATE_IN_ONE);
+		await submitAnalysis(server().fetchFn);
+
+		fireEvent.click(screen.getByRole("button", { name: "First iteration" }));
+		expect(
+			screen.getByText(
+				"Before the first iteration: the root is the current node.",
+			),
+		).toBeTruthy();
+		expect(
+			screen.getAllByRole("button", { name: /^(start|R|K|[a-h])/ }),
+		).toHaveLength(1);
+
+		fireEvent.click(screen.getByRole("button", { name: "Next iteration" }));
+		expect(
+			screen.getByText(
+				"Rule 1 matched at the root: is the root, depth is unset → set depth to 3",
+			),
+		).toBeTruthy();
+
+		// Set the depth, expand the root, then go to its first child: now the current node.
+		fireEvent.change(screen.getByLabelText(/^Iteration/), {
+			target: { value: "3" },
+		});
+		const state = stateAfter(analysis, 3);
+		const first = analysis.root.children[0];
+		expect(state.current).toBe(first?.id);
+		expect(board().dataset.fen).toBe(first?.fen);
+		expect(rowOf(first?.move ?? "").classList.contains("current")).toBe(true);
+	});
+
+	test("an analysis the budget ran out on says so", async () => {
+		await submitAnalysis(
+			server(() =>
+				json(200, {
+					...analyzed(MATE_IN_ONE, []),
+					finished: false,
+					components: [],
+				}),
+			).fetchFn,
+		);
+		expect(
+			screen.getByText("Unfinished: the analysis budget ran out."),
+		).toBeTruthy();
+	});
+
+	test("clicking a node shows its position on the board", async () => {
+		const analysis = analyzed(MATE_IN_ONE);
+		await submitAnalysis(server().fetchFn);
+		const first = analysis.root.children[0];
 		const grandchild = first?.children[0];
-		if (!first?.move || !grandchild?.move)
-			throw new Error("analysis too shallow");
-		expect(screen.queryByRole("button", { name: grandchild.move })).toBeNull();
+		if (!first?.move || !grandchild?.move) throw new Error("too shallow");
 
 		fireEvent.click(
 			screen.getByRole("button", { name: `Expand ${first.move}` }),
 		);
-		fireEvent.click(screen.getByRole("button", { name: grandchild.move }));
+		fireEvent.click(
+			screen.getAllByRole("button", {
+				name: grandchild.move,
+			})[0] as HTMLElement,
+		);
 
 		expect(board().dataset.fen).toBe(grandchild.fen);
-		expect(within(board()).getByText(grandchild.fen)).toBeTruthy();
-		expect(grandchild.fen).not.toBe(MATE_IN_ONE);
-	});
-
-	test("highlights the chosen move's row and only that row among its siblings", async () => {
-		const analysis = analyzed(MATE_IN_ONE);
-		await submitAnalysis(respond(200, { ...analysis, seed: 1 }));
-
-		expect(analysis.chosenMove).toBe("Ra8#");
-		expect(rowOf("Ra8#").classList.contains("chosen")).toBe(true);
-		const others = deepestFinished(analysis).root.children.filter(
-			(c) => c.move !== "Ra8#",
-		);
-		expect(others.length).toBeGreaterThan(0);
-		for (const c of others) {
-			expect(rowOf(c.move ?? "").classList.contains("chosen")).toBe(false);
-		}
-	});
-
-	test("shows the chosen move, evaluation, analysis depth and seed of the analysis", async () => {
-		const analysis = analyzed(MATE_IN_ONE);
-		await submitAnalysis(respond(200, { ...analysis, seed: 4321 }));
-
-		const summary = screen.getByRole("region", { name: "Summary" });
-		for (const [label, value] of [
-			["Chosen move", "Ra8#"],
-			["Evaluation", `${analysis.evaluation} cp`],
-			["Analysis depth", "2"],
-			["Seed", "4321"],
-		] as const) {
-			expect(
-				within(summary).getByText(label).nextElementSibling?.textContent,
-			).toBe(value);
-		}
-	});
-
-	test("opens on the deepest finished iteration and lists every iteration, the unfinished one marked", async () => {
-		const analysis = analyzed(MATE_IN_ONE);
-		await submitAnalysis(respond(200, { ...analysis, seed: 1 }));
-
-		const picker = screen.getByLabelText("Iteration");
-		expect(
-			within(picker)
-				.getAllByRole("option")
-				.map((o) => o.textContent),
-		).toEqual(["Depth 0", "Depth 1", "Depth 2", "Depth 3 (unfinished)"]);
-		expect(
-			(
-				within(picker).getByRole("option", {
-					selected: true,
-				}) as HTMLOptionElement
-			).textContent,
-		).toBe("Depth 2");
-	});
-
-	test("picking another iteration shows its tree from its root", async () => {
-		const analysis = analyzed(MATE_IN_ONE);
-		await submitAnalysis(respond(200, { ...analysis, seed: 1 }));
-		const first = deepestFinished(analysis).root.children[0];
-		if (!first?.move) throw new Error("analysis too shallow");
-		fireEvent.click(screen.getByRole("button", { name: first.move }));
-		expect(board().dataset.fen).not.toBe(MATE_IN_ONE);
-
-		fireEvent.change(screen.getByLabelText("Iteration"), {
-			target: { value: "3" },
-		});
-
-		expect(board().dataset.fen).toBe(MATE_IN_ONE);
-		// The cut-off iteration's root was never finished, so it has no evaluation to show.
-		expect(within(rowOf("start")).getByText("–")).toBeTruthy();
-		// The summary still answers from the deepest finished iteration.
-		const summary = screen.getByRole("region", { name: "Summary" });
-		expect(within(summary).getByText("Ra8#")).toBeTruthy();
 	});
 
 	test("shows the server's message when it rejects the analysis with a 400", async () => {
-		render(<App fetchFn={respond(400, { error: "invalid FEN: nonsense" })} />);
+		workspace(
+			server(() => json(400, { error: "invalid FEN: nonsense" })).fetchFn,
+		);
+		await engineChosen();
 		fireEvent.change(screen.getByLabelText("FEN"), {
 			target: { value: "nonsense" },
 		});
@@ -234,16 +268,19 @@ describe("App", () => {
 	});
 
 	test("shows a network failure next to the form", async () => {
-		render(
-			<App fetchFn={() => Promise.reject(new TypeError("fetch failed"))} />,
+		workspace(
+			server(() => {
+				throw new TypeError("fetch failed");
+			}).fetchFn,
 		);
+		await engineChosen();
 		fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
 
 		expect((await screen.findByRole("alert")).textContent).toBe("fetch failed");
 	});
 
 	test("dragging a piece on the board edits the FEN field", () => {
-		render(<App fetchFn={respond(500, {})} />);
+		workspace(server().fetchFn);
 		const target = board().querySelector('[data-square="f3"]');
 		const source = board().querySelector('[data-square="g1"]');
 		if (target === null || source === null) throw new Error("no squares");
@@ -261,7 +298,7 @@ describe("App", () => {
 	});
 
 	test("Clear on the board empties the FEN field's pieces", () => {
-		render(<App fetchFn={respond(500, {})} />);
+		workspace(server().fetchFn);
 		fireEvent.click(screen.getByRole("button", { name: "Clear" }));
 		expect(screen.getByLabelText("FEN")).toHaveProperty(
 			"value",

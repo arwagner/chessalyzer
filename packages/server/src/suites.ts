@@ -181,6 +181,37 @@ function migrate(db: DatabaseSync): void {
 	db.exec(
 		"CREATE UNIQUE INDEX IF NOT EXISTS exemplar_numbers ON exemplars (suite_id, number)",
 	);
+	dropCheckIterations(db);
+}
+
+/**
+ * Checks once named the iterations they looked at; now every check looks at the analysis as its last iteration
+ * left it. Two checks that differed only in their iterations become the same check, so the later one goes.
+ */
+function dropCheckIterations(db: DatabaseSync): void {
+	const old = db
+		.prepare(
+			`SELECT id, exemplar_id AS exemplarId, body FROM checks WHERE body LIKE '%"iterations"%' ORDER BY id`,
+		)
+		.all();
+	const taken = db.prepare(
+		"SELECT 1 FROM checks WHERE exemplar_id = ? AND body = ?",
+	);
+	const rewrite = db.prepare("UPDATE checks SET body = ? WHERE id = ?");
+	const drop = db.prepare("DELETE FROM checks WHERE id = ?");
+	for (const row of old) {
+		const { iterations: _, ...check } = JSON.parse(
+			String(row.body),
+		) as Check & {
+			readonly iterations: unknown;
+		};
+		const body = checkKey(check as Check);
+		if (taken.get(Number(row.exemplarId), body) === undefined) {
+			rewrite.run(body, Number(row.id));
+		} else {
+			drop.run(Number(row.id));
+		}
+	}
 }
 
 /** `path` is a file, created if missing, or `:memory:`. */

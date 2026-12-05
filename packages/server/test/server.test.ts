@@ -2,18 +2,21 @@ import {
 	type Analysis,
 	analyze,
 	type Clock,
-	deepestFinished,
+	MINIMAX,
 	parsePosition,
 } from "@chessalyzer/core";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { MAX_ENGINES, openEngineStore } from "../src/engines.ts";
 import { MAX_BUDGET_MS } from "../src/request.ts";
-import { type RunningServer, startServer } from "../src/server.ts";
+import {
+	type RunningServer,
+	type ServerDeps,
+	startServer,
+} from "../src/server.ts";
 import { MAX_SUITES, openSuiteStore } from "../src/suites.ts";
 
 const MATE_IN_ONE = "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1";
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
-const FIXED_SEED = 424242;
 
 // Analyzing measures the budget as a difference in readings, so a fake clock that moves on 1 ms per reading
 // gives the same analysis for the same request however many requests have read it before.
@@ -22,17 +25,19 @@ function ticking(): Clock {
 	return () => now++;
 }
 
+function deps(change: Partial<ServerDeps> = {}): ServerDeps {
+	return {
+		clock: ticking(),
+		suites: openSuiteStore(":memory:"),
+		engines: openEngineStore(":memory:"),
+		...change,
+	};
+}
+
 let server: RunningServer;
 
 beforeEach(async () => {
-	server = await startServer({
-		port: 0,
-		deps: {
-			newSeed: () => FIXED_SEED,
-			clock: ticking(),
-			suites: openSuiteStore(":memory:"),
-		},
-	});
+	server = await startServer({ port: 0, deps: deps() });
 });
 
 afterEach(async () => {
@@ -47,63 +52,32 @@ function query(body: unknown, path = "/api/analyze"): Promise<Response> {
 	});
 }
 
-type AnalyzeResponse = Analysis & { readonly seed: number };
-
 describe("QUERY /api/analyze", () => {
-	test("returns the same analysis as calling analyze directly with that seed", async () => {
+	test("analyzes with the named engine, as calling analyze directly does", async () => {
 		const response = await query({
 			fen: MATE_IN_ONE,
-			algorithm: "minimax",
-			budgetMs: 200,
-			seed: 7,
+			engine: "minimax",
+			budgetMs: 5000,
 		});
 
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toMatch(/^application\/json/);
-		const body = (await response.json()) as AnalyzeResponse;
+		const body = (await response.json()) as Analysis;
 		const parsed = parsePosition(MATE_IN_ONE);
 		if (!parsed.ok) throw new Error(parsed.error);
-		const direct = analyze(
-			parsed.position,
-			{ algorithm: "minimax", budgetMs: 200, seed: 7 },
-			{ clock: ticking() },
-		);
-		expect(body.chosenMove).toBe(direct.chosenMove);
-		expect(body.chosenMove).toBe("Ra8#");
-		expect(body.evaluation).toBe(direct.evaluation);
-		expect(body.iterations).toEqual(direct.iterations);
-		expect(body.seed).toBe(7);
-	});
-
-	test("picks a seed from the injected source when none is given, and returns it", async () => {
-		const response = await query({
-			fen: START,
-			algorithm: "minimax",
-			budgetMs: 100,
+		const direct = analyze(parsed.position, MINIMAX, 5000, {
+			clock: ticking(),
 		});
-
-		expect(response.status).toBe(200);
-		const body = (await response.json()) as AnalyzeResponse;
-		expect(body.seed).toBe(FIXED_SEED);
+		expect(body).toEqual({ ...direct, components: MINIMAX });
 	});
 
-	test("replaying a response's seed gives the same analysis", async () => {
-		const first = (await (
-			await query({ fen: START, algorithm: "minimax", budgetMs: 100 })
-		).json()) as AnalyzeResponse;
-		const replay = (await (
-			await query({
-				fen: START,
-				algorithm: "minimax",
-				budgetMs: 100,
-				seed: first.seed,
-			})
-		).json()) as AnalyzeResponse;
-
-		expect(replay).toEqual(first);
+	test("an engine that is not there is a 400", async () => {
+		const response = await query({ fen: START, engine: "ab", budgetMs: 100 });
+		expect(response.status).toBe(400);
+		expect(await errorOf(response)).toBe("no engine named ab");
 	});
 
-	const valid = { fen: START, algorithm: "minimax", budgetMs: 100 };
+	const valid = { fen: START, engine: "minimax", budgetMs: 100 };
 	const badRequests: ReadonlyArray<readonly [string, unknown, RegExp]> = [
 		["an invalid FEN", { ...valid, fen: "not a fen" }, /FEN/],
 		[
@@ -111,30 +85,18 @@ describe("QUERY /api/analyze", () => {
 			{ ...valid, fen: "8/8/8/8/8/8/8/8 w - - 0 1" },
 			/FEN/,
 		],
-		["a missing FEN", { algorithm: "minimax", budgetMs: 100 }, /fen/],
-		["an unknown algorithm", { ...valid, algorithm: "negamax" }, /algorithm/],
-		[
-			"an algorithm core names but does not implement yet",
-			{ ...valid, algorithm: "alphabeta" },
-			/algorithm/,
-		],
-		["a missing algorithm", { fen: START, budgetMs: 100 }, /algorithm/],
+		["a missing FEN", { engine: "minimax", budgetMs: 100 }, /fen/],
+		["a missing engine", { fen: START, budgetMs: 100 }, /engine/],
+		["an engine that is not a name", { ...valid, engine: [] }, /engine/],
 		["a fractional budget", { ...valid, budgetMs: 1.5 }, /budgetMs/],
 		["a string budget", { ...valid, budgetMs: "100" }, /budgetMs/],
-		["a missing budget", { fen: START, algorithm: "minimax" }, /budgetMs/],
+		["a missing budget", { fen: START, engine: "minimax" }, /budgetMs/],
 		["a budget of 0", { ...valid, budgetMs: 0 }, /budgetMs/],
 		[
 			"a budget over the maximum",
 			{ ...valid, budgetMs: MAX_BUDGET_MS + 1 },
 			/budgetMs/,
 		],
-		[
-			"a depth instead of a budget",
-			{ fen: START, algorithm: "minimax", depth: 2 },
-			/budgetMs/,
-		],
-		["a fractional seed", { ...valid, seed: 0.5 }, /seed/],
-		["a string seed", { ...valid, seed: "1" }, /seed/],
 		["malformed JSON", "{ not json", /JSON/],
 		["a JSON body that is not an object", "[1, 2]", /object/],
 		["a JSON body that is null", "null", /object/],
@@ -148,8 +110,7 @@ describe("QUERY /api/analyze", () => {
 			expect(response.headers.get("content-type")).toMatch(
 				/^application\/json/,
 			);
-			const { error } = (await response.json()) as { error: string };
-			expect(error).toMatch(message);
+			expect(await errorOf(response)).toMatch(message);
 		});
 	}
 
@@ -174,36 +135,33 @@ describe("QUERY /api/analyze", () => {
 });
 
 test("analyses measure their budget on the injected clock", async () => {
-	// Every reading is a second later than the last, so any budget runs out before depth 1.
+	// Every reading is a second later than the last, so any budget runs out before the first iteration.
 	let now = 0;
 	const slow = await startServer({
 		port: 0,
-		deps: {
-			newSeed: () => 1,
-			clock: () => (now += 1000),
-			suites: openSuiteStore(":memory:"),
-		},
+		deps: deps({ clock: () => (now += 1000) }),
 	});
 	try {
 		const response = await fetch(new URL("/api/analyze", slow.url), {
 			method: "QUERY",
-			body: JSON.stringify({ fen: START, algorithm: "minimax", budgetMs: 500 }),
+			body: JSON.stringify({ fen: START, engine: "minimax", budgetMs: 500 }),
 		});
-		const body = (await response.json()) as AnalyzeResponse;
-		expect(deepestFinished(body).root.depth).toBe(0);
-		expect(body.chosenMove).toBeNull();
+		const body = (await response.json()) as Analysis;
+		expect(body.finished).toBe(false);
+		expect(body.iterations).toEqual([]);
 	} finally {
 		await slow.close();
 	}
 });
 
-test("the old /api/search route still answers, for the deploy's health checks", async () => {
-	const body = { fen: START, algorithm: "random", budgetMs: 1, seed: 3 };
-	const old = await query(body, "/api/search");
-	const current = await query(body);
+test("the old /api/search route still answers the deploy's health checks, which name an algorithm", async () => {
+	const response = await query(
+		{ fen: START, algorithm: "random", budgetMs: 1 },
+		"/api/search",
+	);
 
-	expect(old.status).toBe(200);
-	expect(await old.json()).toEqual(await current.json());
+	expect(response.status).toBe(200);
+	expect(((await response.json()) as Analysis).root.fen).toBe(START);
 });
 
 test("an unknown route is 404", async () => {
@@ -216,24 +174,20 @@ test("an unknown route is 404", async () => {
 test("an analysis that throws is a 500 with a JSON error, not a dropped connection", async () => {
 	const failing = await startServer({
 		port: 0,
-		deps: {
-			newSeed: () => 1,
-			clock: ticking(),
-			suites: openSuiteStore(":memory:"),
+		deps: deps({
 			analyze: () => {
 				throw new Error("analysis exploded");
 			},
-		},
+		}),
 	});
 	try {
 		const response = await fetch(new URL("/api/analyze", failing.url), {
 			method: "QUERY",
-			body: JSON.stringify({ fen: START, algorithm: "minimax", budgetMs: 100 }),
+			body: JSON.stringify({ fen: START, engine: "minimax", budgetMs: 100 }),
 		});
 
 		expect(response.status).toBe(500);
-		const { error } = (await response.json()) as { error: string };
-		expect(error).toMatch(/exploded/);
+		expect(await errorOf(response)).toMatch(/exploded/);
 	} finally {
 		await failing.close();
 	}
@@ -455,7 +409,6 @@ describe("suites", () => {
 		await send("POST", "/api/suites/Tactics/exemplars/1/checks", {
 			kind: "variation",
 			moves: ["e4"],
-			iterations: "every",
 		});
 		const changed = await send("PATCH", "/api/suites/Tactics/exemplars/1", {
 			fen: ` ${MATE_IN_ONE} `,
@@ -471,7 +424,6 @@ describe("suites", () => {
 						id: expect.any(Number),
 						kind: "variation",
 						moves: ["e4"],
-						iterations: "every",
 					},
 				],
 			},
@@ -542,7 +494,6 @@ describe("suites", () => {
 		const added = await send("POST", "/api/suites/Tactics/exemplars/1/checks", {
 			kind: "chosen-move",
 			move: "Ra8",
-			iterations: "deepest-finished",
 		});
 		expect(added.status).toBe(201);
 		const { check } = (await added.json()) as { check: { id: number } };
@@ -550,7 +501,6 @@ describe("suites", () => {
 			id: expect.any(Number),
 			kind: "chosen-move",
 			move: "Ra8#",
-			iterations: "deepest-finished",
 		});
 		expect(await (await send("GET", "/api/suites/Tactics")).json()).toEqual({
 			suite: {
@@ -568,11 +518,10 @@ describe("suites", () => {
 		const illegal = await send("POST", path, {
 			kind: "variation",
 			moves: ["e4", "e4"],
-			iterations: "every",
 		});
 		expect(illegal.status).toBe(400);
 		expect(await errorOf(illegal)).toMatch(/move 2/);
-		const check = { kind: "variation", moves: ["e4"], iterations: "every" };
+		const check = { kind: "variation", moves: ["e4"] };
 		await send("POST", path, check);
 		const again = await send("POST", path, check);
 		expect(again.status).toBe(409);
@@ -590,13 +539,11 @@ describe("suites", () => {
 		const added = await send("POST", path, {
 			kind: "variation",
 			moves: ["e4"],
-			iterations: "every",
 		});
 		const { check } = (await added.json()) as { check: { id: number } };
 		const replaced = await send("PATCH", `${path}/${check.id}`, {
 			kind: "chosen-move",
 			move: "d4",
-			iterations: "last",
 		});
 		expect(replaced.status).toBe(200);
 		expect(await replaced.json()).toEqual({
@@ -604,19 +551,16 @@ describe("suites", () => {
 				id: check.id,
 				kind: "chosen-move",
 				move: "d4",
-				iterations: "last",
 			},
 		});
 		const illegal = await send("PATCH", `${path}/${check.id}`, {
 			kind: "chosen-move",
 			move: "e5",
-			iterations: "last",
 		});
 		expect(illegal.status).toBe(400);
 		const missing = await send("PATCH", `${path}/999`, {
 			kind: "chosen-move",
 			move: "d4",
-			iterations: "last",
 		});
 		expect(missing.status).toBe(404);
 	});
@@ -626,7 +570,6 @@ describe("suites", () => {
 		const added = await send("POST", "/api/suites/Tactics/exemplars/1/checks", {
 			kind: "variation",
 			moves: ["e4"],
-			iterations: { depth: 1 },
 		});
 		const { check } = (await added.json()) as { check: { id: number } };
 		const path = `/api/suites/Tactics/exemplars/1/checks/${check.id}`;
@@ -652,4 +595,103 @@ describe("suites", () => {
 			expect(response.headers.get("allow")).toBe(allow);
 		},
 	);
+});
+
+const RULE = {
+	kind: "rule",
+	prerequisites: [{ kind: "is-root" }],
+	actions: [{ kind: "expand" }],
+};
+
+describe("engines", () => {
+	test("GET /api/engines lists minimax at first, with its component count", async () => {
+		const response = await send("GET", "/api/engines");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({
+			engines: [{ name: "minimax", componentCount: MINIMAX.length }],
+		});
+	});
+
+	test("POST /api/engines creates an engine with no components under a trimmed name", async () => {
+		const response = await send("POST", "/api/engines", { name: " ab " });
+		expect(response.status).toBe(201);
+		expect(await response.json()).toEqual({
+			engine: { name: "ab", components: [] },
+		});
+		const again = await send("POST", "/api/engines", { name: "ab" });
+		expect(again.status).toBe(409);
+		expect(await errorOf(again)).toBe("an engine named ab already exists");
+		const blank = await send("POST", "/api/engines", { name: " " });
+		expect(blank.status).toBe(400);
+	});
+
+	test(`creating an engine past ${MAX_ENGINES} is a 400`, async () => {
+		for (let i = 1; i < MAX_ENGINES; i++) {
+			await send("POST", "/api/engines", { name: `e${i}` });
+		}
+		const response = await send("POST", "/api/engines", { name: "more" });
+		expect(response.status).toBe(400);
+	});
+
+	test("GET /api/engines/:name gives back its components", async () => {
+		const response = await send("GET", "/api/engines/minimax");
+		expect(await response.json()).toEqual({
+			engine: { name: "minimax", components: MINIMAX },
+		});
+		expect((await send("GET", "/api/engines/nope")).status).toBe(404);
+	});
+
+	test("PATCH /api/engines/:name sets its components and renames it", async () => {
+		await send("POST", "/api/engines", { name: "ab" });
+		const set = await send("PATCH", "/api/engines/ab", {
+			components: [RULE],
+		});
+		expect(set.status).toBe(200);
+		expect(await set.json()).toEqual({
+			engine: { name: "ab", components: [RULE] },
+		});
+		const renamed = await send("PATCH", "/api/engines/ab", { name: "ab2" });
+		expect(await renamed.json()).toEqual({
+			engine: { name: "ab2", components: [RULE] },
+		});
+		expect((await send("GET", "/api/engines/ab")).status).toBe(404);
+	});
+
+	test("PATCH refuses bad components, a taken name, an empty change, and a missing engine", async () => {
+		await send("POST", "/api/engines", { name: "ab" });
+		const bad = await send("PATCH", "/api/engines/ab", {
+			components: [{ ...RULE, actions: [] }],
+		});
+		expect(bad.status).toBe(400);
+		expect(await errorOf(bad)).toMatch(/component 1/);
+		const taken = await send("PATCH", "/api/engines/ab", { name: "minimax" });
+		expect(taken.status).toBe(409);
+		expect((await send("PATCH", "/api/engines/ab", {})).status).toBe(400);
+		expect(
+			(await send("PATCH", "/api/engines/nope", { components: [] })).status,
+		).toBe(404);
+	});
+
+	test("DELETE /api/engines/:name deletes it", async () => {
+		expect((await send("DELETE", "/api/engines/minimax")).status).toBe(204);
+		expect(await (await send("GET", "/api/engines")).json()).toEqual({
+			engines: [],
+		});
+		expect((await send("DELETE", "/api/engines/minimax")).status).toBe(404);
+	});
+
+	test("an edited engine analyzes with its new components", async () => {
+		await send("PATCH", "/api/engines/minimax", { components: [RULE] });
+		const body = (await (
+			await query({ fen: START, engine: "minimax", budgetMs: 5000 })
+		).json()) as Analysis;
+		expect(body.root.children).toHaveLength(20);
+		expect(body.chosenMove).toBeNull();
+	});
+
+	test("PUT on an engine is a 405", async () => {
+		const response = await send("PUT", "/api/engines/minimax");
+		expect(response.status).toBe(405);
+		expect(response.headers.get("allow")).toBe("GET, PATCH, DELETE");
+	});
 });

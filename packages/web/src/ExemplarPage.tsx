@@ -1,8 +1,6 @@
 import {
 	boardMoves,
 	type Check,
-	type CheckIterations,
-	MAX_CHECK_DEPTH,
 	type Position,
 	parsePosition,
 	readMove,
@@ -98,32 +96,19 @@ export function ExemplarPage({
 }
 
 type Kind = Check["kind"];
-type IterationsChoice = "every" | "deepest-finished" | "last" | "depth";
-
-const ITERATIONS: readonly (readonly [IterationsChoice, string])[] = [
-	["every", "Every iteration"],
-	["deepest-finished", "Deepest finished"],
-	["last", "Last"],
-	["depth", "Depth…"],
-];
 
 /** A check being written on the board: a new one (`id` null), or a change to one the exemplar has. */
 type CheckDraft = {
 	readonly id: number | null;
 	readonly kind: Kind;
 	readonly line: readonly string[];
-	readonly iterations: IterationsChoice;
-	readonly depthText: string;
 };
 
 function draftOf(stored: StoredCheck): CheckDraft {
-	const { iterations } = stored;
 	return {
 		id: stored.id,
 		kind: stored.kind,
 		line: stored.kind === "variation" ? stored.moves : [stored.move],
-		iterations: typeof iterations === "string" ? iterations : "depth",
-		depthText: typeof iterations === "string" ? "1" : String(iterations.depth),
 	};
 }
 
@@ -327,8 +312,6 @@ function ExemplarView({
 											id: null,
 											kind,
 											line: [],
-											iterations: "every",
-											depthText: "1",
 										})
 									}
 								>
@@ -454,15 +437,8 @@ function CheckForm({
 	readonly onDone: (check: Check, id: number | null) => void;
 	readonly onCancel: () => void;
 }) {
-	const { kind, line, iterations, depthText } = draft;
-	const depth = Number(depthText);
-	const depthValid =
-		depthText.trim() !== "" &&
-		Number.isInteger(depth) &&
-		depth >= 0 &&
-		depth <= MAX_CHECK_DEPTH;
-	const ready =
-		!busy && line.length > 0 && (iterations !== "depth" || depthValid);
+	const { kind, line } = draft;
+	const ready = !busy && line.length > 0;
 	const heading =
 		draft.id !== null
 			? "Edit check"
@@ -471,13 +447,9 @@ function CheckForm({
 				: "New chosen move";
 
 	function done(): void {
-		const chosen: CheckIterations =
-			iterations === "depth" ? { depth } : iterations;
 		const [first = ""] = line;
 		onDone(
-			kind === "variation"
-				? { kind, moves: line, iterations: chosen }
-				: { kind, move: first, iterations: chosen },
+			kind === "variation" ? { kind, moves: line } : { kind, move: first },
 			draft.id,
 		);
 	}
@@ -515,43 +487,6 @@ function CheckForm({
 							Reset
 						</button>
 					</div>
-				</div>
-				<div className="field-pair">
-					<div className="field">
-						<label htmlFor="check-iterations">Iterations</label>
-						<select
-							id="check-iterations"
-							value={iterations}
-							onChange={(e) =>
-								onChange({
-									...draft,
-									iterations: e.target.value as IterationsChoice,
-								})
-							}
-						>
-							{ITERATIONS.map(([value, label]) => (
-								<option key={value} value={value}>
-									{label}
-								</option>
-							))}
-						</select>
-					</div>
-					{iterations === "depth" && (
-						<div className="field">
-							<label htmlFor="check-depth">Depth</label>
-							<input
-								id="check-depth"
-								type="number"
-								min={0}
-								max={MAX_CHECK_DEPTH}
-								step={1}
-								value={depthText}
-								onChange={(e) =>
-									onChange({ ...draft, depthText: e.target.value })
-								}
-							/>
-						</div>
-					)}
 				</div>
 				<div className="check-form-actions">
 					<button

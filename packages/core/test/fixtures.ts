@@ -19,8 +19,8 @@ export const SCHOLARS_MATE = parsed(
 export const STALEMATE = parsed("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1");
 
 /**
- * A fake clock that moves on 1 ms each time it is read. Minimax reads it once per node it visits, so a
- * budget of N ms lets an analysis visit about N nodes, the same on every machine.
+ * A fake clock that moves on 1 ms each time it is read. An analysis reads it once before each iteration, so
+ * a budget of N ms allows about N iterations, the same on every machine.
  */
 export function ticking(): AnalyzeDeps {
 	let now = 0;

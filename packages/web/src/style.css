@@ -257,3 +257,34 @@ button.square[data-target]:has(.piece) { background-image: radial-gradient(circl
 .add-checks .secondary { flex: 1; }
 .add-checks .secondary:disabled { cursor: not-allowed; }
 .square[data-lifted] .piece { opacity: .3; }
+
+/* An engine's rules. */
+.engine-status { font-size: .85rem; margin: 0; }
+.engine-help { padding-top: .9rem; padding-bottom: 0; font-size: .9rem; }
+.rule-list { list-style: none; padding: .4rem 1.4rem; margin: 0; }
+.rule-list li { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; align-items: start; gap: .8rem; padding: .7rem 0; border-bottom: 1px solid #e6ebe2; }
+.rule-list li:last-child { border-bottom: 0; }
+.rule-list li[draggable="true"] { cursor: grab; }
+.rule-list li.dragging { opacity: .45; }
+.rule-number { display: grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 50%; background: #e5ecdf; font: 600 .8rem/1 sans-serif; color: var(--green); }
+.rule-text { font: .9rem/1.6 var(--mono); overflow-wrap: anywhere; }
+.rule-actions { display: flex; gap: .8rem; }
+.rule-actions .link-button { padding: 0; font-size: .85rem; }
+.rule-editor { display: grid; gap: .8rem; }
+.part-list { border: 1px solid var(--line); border-radius: .5rem; padding: .6rem .8rem .7rem; margin: 0; display: grid; gap: .45rem; }
+.part-list legend { font: 600 .8rem/1 sans-serif; color: var(--muted); padding: 0 .3rem; }
+.part { display: flex; gap: .5rem; align-items: center; }
+.part select { width: auto; min-width: 0; }
+.part select:first-child { flex: 1; }
+.part-list > .link-button { justify-self: start; padding: 0; font-size: .85rem; }
+
+/* Stepping through an analysis's iterations. */
+.replay { display: grid; gap: .4rem; padding: .9rem 1.4rem; border-top: 1px solid var(--line); }
+.replay-heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.replay-heading label { font-weight: 600; font-size: .9rem; }
+.replay-buttons { display: flex; gap: .4rem; }
+.replay-buttons .link-button { padding: .1rem .3rem; text-decoration: none; }
+.replay input[type="range"] { width: 100%; accent-color: var(--green); }
+.replay-text { font: .85rem/1.5 var(--mono); min-height: 2.6em; overflow-wrap: anywhere; margin: 0; }
+.analysis-tree .current { outline: 2px solid #c9a94a; outline-offset: -2px; border-radius: .3rem; }
+.current-label { color: #8a6b12; font: 600 .75rem/1.3 sans-serif; margin-left: .3rem; }

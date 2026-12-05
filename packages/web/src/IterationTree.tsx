@@ -1,8 +1,10 @@
-import type { Iteration } from "@chessalyzer/core";
-import { type Expanded, visibleRows } from "./iterationTree.ts";
+import type { Node } from "@chessalyzer/core";
+import { type Expanded, type Marks, visibleRows } from "./iterationTree.ts";
 
 export type IterationTreeProps = {
-	readonly iteration: Iteration;
+	/** The tree as the iteration being shown left it. */
+	readonly root: Node;
+	readonly marks: Marks;
 	readonly expanded: Expanded;
 	readonly selected: number;
 	readonly onToggle: (id: number) => void;
@@ -11,9 +13,10 @@ export type IterationTreeProps = {
 
 const ROOT_LABEL = "start";
 
-/** Draws the rows the iteration tree model gives it; which rows show and which is chosen is decided there. */
+/** Draws the rows the tree model gives it; which rows show, and which are marked, is decided there. */
 export function IterationTree({
-	iteration,
+	root,
+	marks,
 	expanded,
 	selected,
 	onToggle,
@@ -21,12 +24,16 @@ export function IterationTree({
 }: IterationTreeProps) {
 	return (
 		<ul aria-label="Variations" className="analysis-tree">
-			{visibleRows(iteration, expanded).map((row) => {
+			{visibleRows(root, expanded, marks).map((row) => {
 				const label = row.move ?? ROOT_LABEL;
 				return (
 					<li
 						key={row.id}
-						className={row.chosen ? "chosen" : undefined}
+						className={
+							[row.chosen && "chosen", row.current && "current"]
+								.filter(Boolean)
+								.join(" ") || undefined
+						}
 						style={{ paddingLeft: `${row.ply * 0.75}rem` }}
 					>
 						{row.hasChildren ? (
@@ -52,6 +59,7 @@ export function IterationTree({
 							{label}
 						</button>{" "}
 						{row.chosen && <span className="chosen-label">Chosen</span>}
+						{row.current && <span className="current-label">Current</span>}
 						<span className="node-evaluation">
 							{row.evaluation === null ? "–" : `${row.evaluation} cp`}
 						</span>

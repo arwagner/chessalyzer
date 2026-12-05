@@ -1,48 +1,44 @@
 import {
-	type Algorithm,
-	IMPLEMENTED_ALGORITHMS,
+	type Engine,
 	type Position,
+	parseEngine,
 	parsePosition,
 } from "@chessalyzer/core";
 
-// The analysis grows with how many nodes the engine visits in its budget. Minimax on chess.js visits a few
-// thousand nodes a second, so a longer budget would make a response too big to send or render.
+// The analysis grows with how many iterations the engine runs in its budget, a few thousand nodes a second,
+// so a longer budget would make a response too big to send or render.
 export const MAX_BUDGET_MS = 5000;
 
 export type AnalyzeRequest = {
 	readonly position: Position;
-	readonly algorithm: Algorithm;
+	/** The name of the engine to analyze with; null on the old route, which has none. */
+	readonly engine: string | null;
 	/** The analysis budget, in milliseconds. */
 	readonly budgetMs: number;
-	/** Absent when the client left the server to pick one. */
-	readonly seed: number | undefined;
 };
 
 export type RequestResult =
 	| { readonly ok: true; readonly request: AnalyzeRequest }
 	| { readonly ok: false; readonly error: string };
 
-/** Checks a request body's text. Editor input, so every failure is a value, never a throw. */
-export function parseAnalyzeRequest(text: string): RequestResult {
-	let body: unknown;
-	try {
-		body = JSON.parse(text);
-	} catch {
-		return fail("request body is not valid JSON");
-	}
-	if (typeof body !== "object" || body === null || Array.isArray(body)) {
-		return fail("request body must be a JSON object");
-	}
-	const { fen, algorithm, budgetMs, seed } = body as Record<string, unknown>;
+/**
+ * Checks a request body's text. Editor input, so every failure is a value, never a throw. The old route's
+ * callers name an algorithm rather than an engine, so with `legacy` the engine may be left out.
+ */
+export function parseAnalyzeRequest(
+	text: string,
+	{ legacy = false }: { readonly legacy?: boolean } = {},
+): RequestResult {
+	const body = jsonObject(text);
+	if (!body.ok) return body;
+	const { fen, engine, budgetMs } = body.value;
 
 	if (typeof fen !== "string") return fail("fen must be a string");
 	const parsed = parsePosition(fen);
 	if (!parsed.ok) return fail(parsed.error);
 
-	if (!isAlgorithm(algorithm)) {
-		return fail(
-			`algorithm must be one of ${IMPLEMENTED_ALGORITHMS.join(", ")}`,
-		);
+	if (typeof engine !== "string" && !(legacy && engine === undefined)) {
+		return fail("engine must be the name of an engine");
 	}
 	if (typeof budgetMs !== "number" || !Number.isInteger(budgetMs)) {
 		return fail("budgetMs must be an integer");
@@ -50,22 +46,19 @@ export function parseAnalyzeRequest(text: string): RequestResult {
 	if (budgetMs < 1 || budgetMs > MAX_BUDGET_MS) {
 		return fail(`budgetMs must be from 1 to ${MAX_BUDGET_MS}, got ${budgetMs}`);
 	}
-	if (seed !== undefined && !Number.isSafeInteger(seed)) {
-		return fail("seed must be an integer");
-	}
 
 	return {
 		ok: true,
 		request: {
 			position: parsed.position,
-			algorithm,
+			engine: typeof engine === "string" ? engine : null,
 			budgetMs,
-			seed: seed as number | undefined,
 		},
 	};
 }
 
 export const MAX_SUITE_NAME_LENGTH = 80;
+export const MAX_ENGINE_NAME_LENGTH = 80;
 
 export type BodyResult<T> =
 	| { readonly ok: true; readonly value: T }
@@ -75,13 +68,50 @@ export type BodyResult<T> =
 export function parseSuiteBody(text: string): BodyResult<string> {
 	const body = jsonObject(text);
 	if (!body.ok) return body;
-	const { name } = body.value;
+	return parseName(body.value.name, MAX_SUITE_NAME_LENGTH);
+}
+
+/** A new engine's name, trimmed as a suite's is. */
+export function parseEngineBody(text: string): BodyResult<string> {
+	const body = jsonObject(text);
+	if (!body.ok) return body;
+	return parseName(body.value.name, MAX_ENGINE_NAME_LENGTH);
+}
+
+export type EngineEdit = {
+	readonly name?: string;
+	readonly components?: Engine;
+};
+
+/** What to change about an engine: its name, its components, or both; at least one. */
+export function parseEngineEdit(text: string): BodyResult<EngineEdit> {
+	const body = jsonObject(text);
+	if (!body.ok) return body;
+	const { name, components } = body.value;
+	if (name === undefined && components === undefined) {
+		return failBody("give a name, components, or both");
+	}
+	let edit: EngineEdit = {};
+	if (name !== undefined) {
+		const read = parseName(name, MAX_ENGINE_NAME_LENGTH);
+		if (!read.ok) return read;
+		edit = { name: read.value };
+	}
+	if (components !== undefined) {
+		const read = parseEngine(components);
+		if (!read.ok) return failBody(read.error);
+		edit = { ...edit, components: read.engine };
+	}
+	return { ok: true, value: edit };
+}
+
+function parseName(name: unknown, max: number): BodyResult<string> {
 	if (typeof name !== "string") return failBody("name must be a string");
 	const trimmed = name.trim();
 	if (trimmed.length === 0) return failBody("name must not be blank");
-	if (trimmed.length > MAX_SUITE_NAME_LENGTH) {
+	if (trimmed.length > max) {
 		return failBody(
-			`name must be at most ${MAX_SUITE_NAME_LENGTH} characters, got ${trimmed.length}`,
+			`name must be at most ${max} characters, got ${trimmed.length}`,
 		);
 	}
 	return { ok: true, value: trimmed };
@@ -175,10 +205,6 @@ function jsonObject(text: string): BodyResult<Record<string, unknown>> {
 
 function failBody(error: string): { ok: false; error: string } {
 	return { ok: false, error };
-}
-
-function isAlgorithm(value: unknown): value is Algorithm {
-	return (IMPLEMENTED_ALGORITHMS as readonly unknown[]).includes(value);
 }
 
 function fail(error: string): RequestResult {

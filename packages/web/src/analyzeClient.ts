@@ -1,14 +1,13 @@
-import type { Algorithm, Analysis } from "@chessalyzer/core";
+import type { Analysis, Engine } from "@chessalyzer/core";
 import { asRecord, errorMessage, type FetchFn, thrownMessage } from "./http.ts";
 
 export type AnalyzeRequest = {
 	/** Raw editor input: the server validates it and answers a bad FEN with a 400. */
 	readonly fen: string;
-	readonly algorithm: Algorithm;
+	/** The name of the engine to analyze with. */
+	readonly engine: string;
 	/** The analysis budget in milliseconds; the server rejects one beyond its maximum. */
 	readonly budgetMs: number;
-	/** Optional because only the random algorithm uses it; left out of the body when not given. */
-	readonly seed?: number;
 };
 
 export type AnalyzeError = {
@@ -24,8 +23,8 @@ export type AnalyzeOutcome =
 	| {
 			readonly ok: true;
 			readonly analysis: Analysis;
-			/** The seed the server ran with, picked by it when the request had none, so the editor can replay the analysis. */
-			readonly seed: number;
+			/** The engine's components as the analysis ran them, so its iterations' rules can be read. */
+			readonly components: Engine;
 	  }
 	| { readonly ok: false; readonly error: AnalyzeError };
 
@@ -57,8 +56,8 @@ export async function requestAnalysis(
 
 	if (response.ok) {
 		if (isAnalysis(body)) {
-			const { seed, ...analysis } = body;
-			return { ok: true, analysis, seed };
+			const { components, ...analysis } = body;
+			return { ok: true, analysis, components };
 		}
 		return fail(
 			"server",
@@ -72,18 +71,16 @@ export async function requestAnalysis(
 }
 
 // A shallow check: the server is ours, so this guards against a proxy's or dev server's page, not a
-// malformed analysis. The seed is required because the server always reports the one it ran with.
+// malformed analysis.
 function isAnalysis(
 	body: unknown,
-): body is Analysis & { readonly seed: number } {
+): body is Analysis & { readonly components: Engine } {
 	const record = asRecord(body);
-	if (record === undefined) return false;
-	const { evaluation, iterations, seed } = record;
 	return (
-		typeof evaluation === "number" &&
-		typeof seed === "number" &&
-		Array.isArray(iterations) &&
-		iterations.length > 0
+		asRecord(record?.root) !== undefined &&
+		typeof record?.finished === "boolean" &&
+		Array.isArray(record.iterations) &&
+		Array.isArray(record.components)
 	);
 }
 

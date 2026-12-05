@@ -1,5 +1,4 @@
 import {
-	type Iteration,
 	type Node,
 	type Position,
 	parsePosition,
@@ -37,8 +36,6 @@ function node(
 		fen,
 		move,
 		depth: 0,
-		entry: null,
-		exit: null,
 		evaluation,
 		pruned: evaluation === null,
 		children,
@@ -46,34 +43,32 @@ function node(
 }
 
 // White to move at the root picks e4 (30 beats 10); after e4, Black's best reply is e5 (30 beats 50).
-const iteration: Iteration = {
-	finished: true,
-	chosenMove: "e4",
-	evaluation: 30,
-	root: node(0, START, null, 30, [
-		node(1, E4, "e4", 30, [
-			node(2, play(E4, "e5"), "e5", 30),
-			node(3, play(E4, "c5"), "c5", 50),
-		]),
-		node(4, D4, "d4", 10, [
-			node(5, play(D4, "d5"), "d5", 10),
-			node(6, play(D4, "Nf6"), "Nf6", null),
-		]),
+const root: Node = node(0, START, null, 30, [
+	node(1, E4, "e4", 30, [
+		node(2, play(E4, "e5"), "e5", 30),
+		node(3, play(E4, "c5"), "c5", 50),
 	]),
-};
+	node(4, D4, "d4", 10, [
+		node(5, play(D4, "d5"), "d5", 10),
+		node(6, play(D4, "Nf6"), "Nf6", null),
+	]),
+]);
+
+const marks = { chosenMove: "e4", current: null };
 
 const ids = (expanded: Expanded) =>
-	visibleRows(iteration, expanded).map((r) => r.id);
+	visibleRows(root, expanded, marks).map((r) => r.id);
 
 describe("visibleRows", () => {
 	test("by default shows the root and its children, but not their children", () => {
-		expect(visibleRows(iteration, initialExpanded(iteration))).toEqual([
+		expect(visibleRows(root, initialExpanded(root), marks)).toEqual([
 			{
 				id: 0,
 				ply: 0,
 				move: null,
 				evaluation: 30,
 				chosen: false,
+				current: false,
 				hasChildren: true,
 				expanded: true,
 			},
@@ -83,6 +78,7 @@ describe("visibleRows", () => {
 				move: "e4",
 				evaluation: 30,
 				chosen: true,
+				current: false,
 				hasChildren: true,
 				expanded: false,
 			},
@@ -92,6 +88,7 @@ describe("visibleRows", () => {
 				move: "d4",
 				evaluation: 10,
 				chosen: false,
+				current: false,
 				hasChildren: true,
 				expanded: false,
 			},
@@ -99,10 +96,7 @@ describe("visibleRows", () => {
 	});
 
 	test("lists an expanded node's children straight after it, one ply deeper", () => {
-		const rows = visibleRows(
-			iteration,
-			toggleNode(initialExpanded(iteration), 1),
-		);
+		const rows = visibleRows(root, toggleNode(initialExpanded(root), 1), marks);
 		expect(rows.map((r) => [r.id, r.ply])).toEqual([
 			[0, 0],
 			[1, 1],
@@ -112,22 +106,29 @@ describe("visibleRows", () => {
 		]);
 	});
 
-	test("flags the first child evaluated the same as its parent as the chosen move", () => {
-		const rows = visibleRows(iteration, expandAll(iteration));
-		expect(rows.filter((r) => r.chosen).map((r) => r.move)).toEqual([
-			"e4",
-			"e5",
-			"d5",
-		]);
+	test("flags the root's child the chosen move leads to, and nothing deeper", () => {
+		const rows = visibleRows(root, expandAll(root), marks);
+		expect(rows.filter((r) => r.chosen).map((r) => r.move)).toEqual(["e4"]);
+		expect(
+			visibleRows(root, expandAll(root), { ...marks, chosenMove: null }).some(
+				(r) => r.chosen,
+			),
+		).toBe(false);
+	});
+
+	test("flags the current node, opening the nodes on the way to it", () => {
+		const rows = visibleRows(root, collapseAll(), { ...marks, current: 6 });
+		expect(rows.map((r) => r.id)).toEqual([0, 1, 4, 5, 6]);
+		expect(rows.filter((r) => r.current).map((r) => r.id)).toEqual([6]);
 	});
 
 	test("a leaf has no children", () => {
-		const rows = visibleRows(iteration, expandAll(iteration));
+		const rows = visibleRows(root, expandAll(root), marks);
 		expect(rows.find((r) => r.id === 2)?.hasChildren).toBe(false);
 	});
 
 	test("a pruned node comes through with a null evaluation and is never chosen", () => {
-		const rows = visibleRows(iteration, expandAll(iteration));
+		const rows = visibleRows(root, expandAll(root), marks);
 		expect(rows.find((r) => r.id === 6)).toMatchObject({
 			evaluation: null,
 			chosen: false,
@@ -137,35 +138,36 @@ describe("visibleRows", () => {
 
 describe("expand and collapse", () => {
 	test("toggling a node shows its children, and toggling it again hides them", () => {
-		const opened = toggleNode(initialExpanded(iteration), 4);
+		const opened = toggleNode(initialExpanded(root), 4);
 		expect(ids(opened)).toEqual([0, 1, 4, 5, 6]);
 		expect(ids(toggleNode(opened, 4))).toEqual([0, 1, 4]);
 	});
 
 	test("toggling does not change the state it was given", () => {
-		const before = initialExpanded(iteration);
+		const before = initialExpanded(root);
 		toggleNode(before, 4);
 		expect(ids(before)).toEqual([0, 1, 4]);
 	});
 
 	test("collapsing a node hides its whole subtree, and reopening it restores what was open below", () => {
-		const deep = toggleNode(toggleNode(initialExpanded(iteration), 1), 0);
+		const deep = toggleNode(toggleNode(initialExpanded(root), 1), 0);
 		expect(ids(deep)).toEqual([0]);
 		expect(ids(toggleNode(deep, 0))).toEqual([0, 1, 2, 3, 4]);
 	});
 
 	test("expand all shows every node", () => {
-		expect(ids(expandAll(iteration))).toEqual([0, 1, 2, 3, 4, 5, 6]);
+		expect(ids(expandAll(root))).toEqual([0, 1, 2, 3, 4, 5, 6]);
 	});
 
 	test("collapse all leaves only the root", () => {
-		expect(visibleRows(iteration, collapseAll())).toEqual([
+		expect(visibleRows(root, collapseAll(), marks)).toEqual([
 			{
 				id: 0,
 				ply: 0,
 				move: null,
 				evaluation: 30,
 				chosen: false,
+				current: false,
 				hasChildren: true,
 				expanded: false,
 			},
@@ -175,11 +177,11 @@ describe("expand and collapse", () => {
 
 describe("selectNode", () => {
 	test("gives the FEN of the selected node, however deep", () => {
-		expect(selectNode(iteration, 1)).toBe(E4);
-		expect(selectNode(iteration, 6)).toBe(play(D4, "Nf6"));
+		expect(selectNode(root, 1)).toBe(E4);
+		expect(selectNode(root, 6)).toBe(play(D4, "Nf6"));
 	});
 
-	test("gives the root FEN for an id not in the iteration", () => {
-		expect(selectNode(iteration, 99)).toBe(START);
+	test("gives the root FEN for an id not in the tree", () => {
+		expect(selectNode(root, 99)).toBe(START);
 	});
 });

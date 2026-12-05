@@ -1,3 +1,10 @@
+export {
+	type EngineStore,
+	type EngineSummary,
+	MAX_ENGINES,
+	type NamedEngine,
+	openEngineStore,
+} from "./engines.ts";
 export { DEFAULT_PORT, portFrom } from "./port.ts";
 export {
 	type AnalyzeRequest,

@@ -2,7 +2,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type Check, type Position, parsePosition } from "@chessalyzer/core";
+import {
+	type Check,
+	legalMoves,
+	type Position,
+	parsePosition,
+	play,
+} from "@chessalyzer/core";
 import { describe, expect, test } from "vitest";
 import {
 	MAX_CHECKS_PER_EXEMPLAR,
@@ -28,12 +34,8 @@ const AFTER_D4 = position(
 	"rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1",
 );
 
-const E4: Check = { kind: "variation", moves: ["e4"], iterations: "every" };
-const CHOOSES_E4: Check = {
-	kind: "chosen-move",
-	move: "e4",
-	iterations: { depth: 2 },
-};
+const E4: Check = { kind: "variation", moves: ["e4"] };
+const CHOOSES_E4: Check = { kind: "chosen-move", move: "e4" };
 
 function store(): SuiteStore {
 	return openSuiteStore(":memory:");
@@ -364,12 +366,12 @@ describe("checks", () => {
 
 	test(`refuses one past ${MAX_CHECKS_PER_EXEMPLAR} on one exemplar`, () => {
 		const suites = withExemplar();
-		for (let depth = 0; depth < MAX_CHECKS_PER_EXEMPLAR; depth++) {
-			const added = suites.addCheck("Tactics", 1, {
-				...E4,
-				iterations: { depth },
-			});
-			if (!added.ok) throw new Error(`check ${depth} refused`);
+		const lines = legalMoves(START).flatMap((first) =>
+			legalMoves(play(START, first)).map((reply) => [first, reply]),
+		);
+		for (const moves of lines.slice(0, MAX_CHECKS_PER_EXEMPLAR)) {
+			const added = suites.addCheck("Tactics", 1, { kind: "variation", moves });
+			if (!added.ok) throw new Error(`check ${moves.join(" ")} refused`);
 		}
 		expect(suites.addCheck("Tactics", 1, CHOOSES_E4)).toEqual({
 			ok: false,
@@ -482,6 +484,35 @@ describe("older files", () => {
 				number: 3,
 			});
 			second.close();
+		});
+	});
+
+	test("checks that named iterations lose them, and one that was the same but for its iterations goes", async () => {
+		await inTempDir((dir) => {
+			const file = join(dir, "suites.sqlite");
+			const first = openSuiteStore(file);
+			first.create("Tactics");
+			first.addExemplar("Tactics", START);
+			first.close();
+			const old = new DatabaseSync(file);
+			const insert = old.prepare(
+				"INSERT INTO checks (exemplar_id, body) VALUES (1, ?)",
+			);
+			for (const body of [
+				{ kind: "variation", moves: ["e4"], iterations: "every" },
+				{ kind: "chosen-move", move: "d4", iterations: { depth: 2 } },
+				{ kind: "variation", moves: ["e4"], iterations: "last" },
+			]) {
+				insert.run(JSON.stringify(body));
+			}
+			old.close();
+
+			const suites = openSuiteStore(file);
+			expect(suites.get("Tactics")?.exemplars[0]?.checks).toEqual([
+				{ id: 1, check: { kind: "variation", moves: ["e4"] } },
+				{ id: 2, check: { kind: "chosen-move", move: "d4" } },
+			]);
+			suites.close();
 		});
 	});
 });

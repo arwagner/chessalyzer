@@ -41,19 +41,30 @@ Leave `HOST` unset for `npm run dev`: the server would bind it, but the proxy al
 
 `npm start` runs the API on `127.0.0.1:3001` (override with `PORT`/`HOST`, or `--port <n>`).
 
-`QUERY /api/analyze` takes a JSON body `{ fen, algorithm, budgetMs, seed? }` (`algorithm` one that core
-implements, today `random` and `minimax`; `budgetMs` the analysis budget, an integer number of milliseconds from
-1 to 5000) and returns the analysis (`iterations`, plus the `chosenMove` and `evaluation` of the deepest finished
-iteration) and the `seed` used. The engine picks its own analysis depth within the budget. The server measures
-budgets on the real clock, so sending the seed back replays the same random choices, but the engine may reach a
-different depth on a slower or busier machine. `/api/search` is the same route under its old name, kept while
-the deploy's health checks still call it. A bad body is a 400 with `{ "error": "..." }`, other methods are a 405.
+`QUERY /api/analyze` takes a JSON body `{ fen, engine, budgetMs }` (`engine` the name of a saved engine;
+`budgetMs` the analysis budget, an integer number of milliseconds from 1 to 5000) and returns the analysis:
+`root`, the tree as the last iteration left it; `iterations`, each `{ node, rule, changes }` (the node the rules
+were tried on, the index of the rule that matched or `null`, and what it changed), so the tree can be rebuilt
+step by step; `finished`, false when the budget ran out; `chosenMove` and `evaluation`, each `null` until a rule
+sets it; and `components`, the engine's rules as they ran. The server measures budgets on the real clock, so
+an engine may get further on a faster or quieter machine. An unknown engine or a bad body is a 400 with
+`{ "error": "..." }`, other methods are a 405. `/api/search` is the route under its old name, kept while the
+deploy's health checks still call it; it ignores the `algorithm` they send and analyzes with no rules.
 QUERY is the HTTP method for a safe, idempotent request with a body: `fetch(url, { method: "QUERY", body })`.
 
-Suites are kept in SQLite (Node's built-in `node:sqlite`) at `CHESSALYZER_DB`, by default
+Suites and engines are kept in SQLite (Node's built-in `node:sqlite`) at `CHESSALYZER_DB`, by default
 `data/chessalyzer.sqlite` relative to where the server starts (so `packages/server/data/` under `npm run dev`;
 `data/` is gitignored). The image sets it to `/data/chessalyzer.sqlite`; mount a volume on `/data` to keep it.
 
+- `GET /api/engines` lists `{ engines: [{ name, componentCount }] }`, by name. A new database starts with one,
+  `minimax`, to start from; once deleted it is not given back.
+- `POST /api/engines` with `{ name }` creates an engine with no components (201, `{ engine }`). Names follow
+  the suite name rules; at most 100 engines.
+- `GET /api/engines/:name` gives `{ engine: { name, components } }`. A component is a rule,
+  `{ kind: "rule", prerequisites: [...], actions: [...] }`, each part `{ kind }` from core's vocabulary
+  (`PREREQUISITE_KINDS`, `ACTION_KINDS`), with `depth` (0 to 20) or `side` (`"w"`, `"b"`) where it takes one.
+  `PATCH` with `{ name?, components? }` (at least one) renames it or replaces its components, and gives it
+  back; `DELETE` deletes it (204). At most 100 components, and 1 to 10 of each part per rule.
 - `GET /api/suites` lists `{ suites: [{ name, exemplarCount }] }`, by name.
 - `POST /api/suites` with `{ name }` creates a suite (201). Names are trimmed, 1 to 80 characters, and unique
   (409 otherwise); at most 100 suites.
@@ -71,9 +82,8 @@ Suites are kept in SQLite (Node's built-in `node:sqlite`) at `CHESSALYZER_DB`, b
   least one; `description: null` clears it) changes it and gives back `{ exemplar }`; a new position must not
   already be in the suite (409), and checks stay as they were. `DELETE` removes it (204).
 - `POST /api/suites/:name/exemplars/:number/checks` adds a check to the exemplar (201, `{ check }` with its
-  `id`). A check is `{ kind: "variation", moves: [SAN, ...], iterations }` or
-  `{ kind: "chosen-move", move: SAN, iterations }`, where `iterations` is `"every"`, `"deepest-finished"`,
-  `"last"` or `{ depth }` (0 to 99). Moves must be legal in turn from the exemplar's position and are kept as
+  `id`). A check is `{ kind: "variation", moves: [SAN, ...] }` or `{ kind: "chosen-move", move: SAN }`, and
+  looks at the analysis as its last iteration left it. Moves must be legal in turn from the exemplar's position and are kept as
   normalized SAN (`Ra8` becomes `Ra8#`); a variation has 1 to 40 moves. 409 for a check the exemplar already
   has; at most 50 per exemplar. `PATCH .../checks/:id` with a check replaces that one under the same rules,
   keeping its id (200, `{ check }`), and `DELETE .../checks/:id` removes one (204).
@@ -88,7 +98,9 @@ There are no accounts: anyone who can reach the server can add suites and exempl
 and then `npm run dev -w @chessalyzer/web`, which serves the UI on <http://localhost:5173> and forwards `/api`
 to `127.0.0.1:3001`.
 
-The UI has four pages: the workspace at `/` (`/?fen=<FEN>` opens it on that position), all suites at
+The UI has six pages: the workspace at `/` (`/?fen=<FEN>` opens it on that position), where an analysis can be
+stepped through iteration by iteration; all engines at `/engines`; one engine at `/engines/<name>`, whose rules
+are edited, reordered (by dragging or the arrows) and saved as they change; all suites at
 `/suites`, one suite at `/suites/<name>`, where its exemplars can be described, opened in the workspace or
 removed, and the suite renamed or deleted, and one exemplar at `/suites/<name>/<number>`. The
 workspace and exemplar boards are set up by dragging pieces around, onto them from a tray and off them; on

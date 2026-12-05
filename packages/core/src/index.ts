@@ -1,27 +1,39 @@
 export {
-	type Algorithm,
 	type Analysis,
+	type AnalysisState,
 	type AnalyzeDeps,
-	type AnalyzeOptions,
+	analysisDepth,
+	type Change,
 	type Clock,
-	chosenChild,
-	deepestFinished,
-	type FinishedIteration,
+	findNode,
 	type Iteration,
 	type Node,
-	type UnfinishedIteration,
-	type Window,
+	stateAfter,
+	visitedNodeCount,
 } from "./analysis.ts";
-export { analyze, IMPLEMENTED_ALGORITHMS } from "./analyze.ts";
+export { analyze, MAX_ITERATIONS } from "./analyze.ts";
 export {
 	type Check,
-	type CheckIterations,
 	type CheckResult,
 	checkKey,
-	MAX_CHECK_DEPTH,
 	MAX_VARIATION_LENGTH,
 	parseCheck,
 } from "./check.ts";
+export {
+	ACTION_KINDS,
+	type AnalysisAction,
+	type Component,
+	type Engine,
+	type EngineResult,
+	MAX_COMPONENTS,
+	MAX_DEPTH_SETTING,
+	MAX_PARTS_PER_RULE,
+	MINIMAX,
+	PREREQUISITE_KINDS,
+	type Prerequisite,
+	parseEngine,
+	type Rule,
+} from "./engine.ts";
 export {
 	EVALUATION_BOUND,
 	MATE_EVALUATION,

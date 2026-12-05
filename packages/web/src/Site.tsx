@@ -1,9 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { App, START_FEN } from "./App.tsx";
+import { EnginePage } from "./EnginePage.tsx";
+import { EnginesPage } from "./EnginesPage.tsx";
 import { ExemplarPage } from "./ExemplarPage.tsx";
 import type { FetchFn } from "./http.ts";
 import { Link, type Navigation, NavigationContext } from "./navigation.tsx";
 import {
+	ENGINES_HREF,
 	parseRoute,
 	type Route,
 	SUITES_HREF,
@@ -28,6 +31,15 @@ export function Site({ fetchFn, navigation, confirm }: SiteProps) {
 			{route.page === "workspace" ? (
 				// Keyed by the address, so opening another exemplar starts the workspace afresh on it.
 				<App key={href} fetchFn={fetchFn} initialFen={route.fen ?? START_FEN} />
+			) : route.page === "engines" ? (
+				<EnginesPage fetchFn={fetchFn} confirm={confirm} />
+			) : route.page === "engine" ? (
+				<EnginePage
+					key={route.name}
+					name={route.name}
+					fetchFn={fetchFn}
+					confirm={confirm}
+				/>
 			) : route.page === "suites" ? (
 				<SuitesPage fetchFn={fetchFn} confirm={confirm} />
 			) : route.page === "exemplar" ? (
@@ -83,6 +95,14 @@ function Masthead({ route }: { readonly route: Route }) {
 						)}
 					>
 						Suites
+					</Link>
+					<Link
+						href={ENGINES_HREF}
+						aria-current={current(
+							route.page === "engines" || route.page === "engine",
+						)}
+					>
+						Engines
 					</Link>
 				</nav>
 				{route.page === "workspace" && (

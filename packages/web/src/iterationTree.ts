@@ -1,16 +1,18 @@
-import {
-	chosenChild,
-	type Iteration,
-	type Node,
-	type Position,
-} from "@chessalyzer/core";
+import { findNode, type Node, type Position } from "@chessalyzer/core";
 
 /**
- * The ids of the nodes whose children are shown. Kept apart from the iteration so a new iteration can be
- * dropped in without the view model owning it, and so a collapsed node remembers what was open beneath it
- * when it is reopened.
+ * The ids of the nodes whose children are shown. Kept apart from the tree so stepping through iterations
+ * does not lose what is open, and so a collapsed node remembers what was open beneath it when reopened.
  */
 export type Expanded = ReadonlySet<number>;
+
+/** What the tree marks, besides the nodes themselves. */
+export type Marks = {
+	/** The analysis's chosen move, marked on the root's child it leads to. */
+	readonly chosenMove: string | null;
+	/** The current node, where the rules are tried next; null to mark none. */
+	readonly current: number | null;
+};
 
 /** One line of the tree view. */
 export type TreeRow = {
@@ -19,15 +21,16 @@ export type TreeRow = {
 	readonly ply: number;
 	readonly move: string | null;
 	readonly evaluation: number | null;
-	/** The move the engine settled on from the parent: see `chosenChild`. Never true for the root. */
+	/** The root's child the chosen move leads to. */
 	readonly chosen: boolean;
+	readonly current: boolean;
 	readonly hasChildren: boolean;
 	readonly expanded: boolean;
 };
 
 /** The root starts open so the first view shows the moves considered at the root, and nothing deeper. */
-export function initialExpanded(iteration: Iteration): Expanded {
-	return new Set([iteration.root.id]);
+export function initialExpanded(root: Node): Expanded {
+	return new Set([root.id]);
 }
 
 export function toggleNode(expanded: Expanded, id: number): Expanded {
@@ -36,9 +39,9 @@ export function toggleNode(expanded: Expanded, id: number): Expanded {
 	return next;
 }
 
-export function expandAll(iteration: Iteration): Expanded {
+export function expandAll(root: Node): Expanded {
 	const ids = new Set<number>();
-	walk(iteration.root, (n) => {
+	walk(root, (n) => {
 		if (n.children.length > 0) ids.add(n.id);
 	});
 	return ids;
@@ -49,43 +52,52 @@ export function collapseAll(): Expanded {
 	return new Set();
 }
 
-/** Rows in display order: each node, then its children if it is expanded, depth first in move order. */
+/**
+ * Rows in display order: each node, then its children if it is expanded, depth first in move order. The
+ * nodes on the way to the current node are opened too, so it is always on screen.
+ */
 export function visibleRows(
-	iteration: Iteration,
+	root: Node,
 	expanded: Expanded,
+	marks: Marks,
 ): TreeRow[] {
+	const open = new Set(expanded);
+	if (marks.current !== null) {
+		for (const id of pathTo(root, marks.current).slice(0, -1)) open.add(id);
+	}
 	const rows: TreeRow[] = [];
-	function add(n: Node, ply: number, chosen: boolean): void {
-		const open = expanded.has(n.id);
+	function add(n: Node, ply: number): void {
+		const isOpen = open.has(n.id);
 		rows.push({
 			id: n.id,
 			ply,
 			move: n.move,
 			evaluation: n.evaluation,
-			chosen,
+			chosen: ply === 1 && n.move !== null && n.move === marks.chosenMove,
+			current: n.id === marks.current,
 			hasChildren: n.children.length > 0,
-			expanded: open,
+			expanded: isOpen,
 		});
-		if (!open) return;
-		const pick = chosenChild(n);
-		for (const c of n.children) add(c, ply + 1, c === pick);
+		if (!isOpen) return;
+		for (const c of n.children) add(c, ply + 1);
 	}
-	add(iteration.root, 0, false);
+	add(root, 0);
 	return rows;
 }
 
-/** The position to show on the board. An unknown id (say, from another iteration) falls back to the root. */
-export function selectNode(iteration: Iteration, id: number): Position {
-	return find(iteration.root, id)?.fen ?? iteration.root.fen;
+/** The position to show on the board. An unknown id falls back to the root. */
+export function selectNode(root: Node, id: number): Position {
+	return findNode(root, id)?.fen ?? root.fen;
 }
 
-function find(n: Node, id: number): Node | undefined {
-	if (n.id === id) return n;
+/** The ids from the root down to `id`, both included; empty if it is not in the tree. */
+function pathTo(n: Node, id: number): number[] {
+	if (n.id === id) return [n.id];
 	for (const c of n.children) {
-		const hit = find(c, id);
-		if (hit) return hit;
+		const below = pathTo(c, id);
+		if (below.length > 0) return [n.id, ...below];
 	}
-	return undefined;
+	return [];
 }
 
 function walk(n: Node, visit: (n: Node) => void): void {

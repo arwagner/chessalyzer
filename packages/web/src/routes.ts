@@ -8,9 +8,16 @@ export type Route =
 			readonly suite: string;
 			readonly number: number;
 	  }
+	| { readonly page: "engines" }
+	| { readonly page: "engine"; readonly name: string }
 	| { readonly page: "not-found" };
 
 export const SUITES_HREF = "/suites";
+export const ENGINES_HREF = "/engines";
+
+export function engineHref(name: string): string {
+	return `${ENGINES_HREF}/${encodeURIComponent(name)}`;
+}
 
 /** With a position, the workspace opens on it, so an exemplar can be linked to. */
 export function workspaceHref(fen?: string): string {
@@ -34,6 +41,15 @@ export function parseRoute(href: string): Route {
 		return { page: "workspace", fen: url.searchParams.get("fen") };
 	}
 	if (path === SUITES_HREF) return { page: "suites" };
+	if (path === ENGINES_HREF) return { page: "engines" };
+	const [, engine] = /^\/engines\/([^/]+)$/.exec(path) ?? [];
+	if (engine !== undefined) {
+		try {
+			return { page: "engine", name: decodeURIComponent(engine) };
+		} catch {
+			return { page: "not-found" };
+		}
+	}
 	const [, suite, number] =
 		/^\/suites\/([^/]+)(?:\/([^/]+))?$/.exec(path) ?? [];
 	if (suite === undefined) return { page: "not-found" };

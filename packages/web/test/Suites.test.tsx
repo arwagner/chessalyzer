@@ -395,11 +395,10 @@ describe("suite page", () => {
 		suites.set("Tactics", [
 			{
 				...first,
-				checks: [1, 2, 3, 4, 5].map((depth) => ({
-					id: depth,
+				checks: ["Ra8#", "Ra7", "Ra6", "Ra5", "Ra4"].map((move, i) => ({
+					id: i + 1,
 					kind: "chosen-move" as const,
-					move: "Ra8#",
-					iterations: { depth },
+					move,
 				})),
 			},
 		]);
@@ -410,11 +409,7 @@ describe("suite page", () => {
 			within(card1)
 				.getAllByRole("listitem")
 				.map((li) => li.textContent),
-		).toEqual([
-			"chooses Ra8# · depth 1 iteration",
-			"chooses Ra8# · depth 2 iteration",
-			"chooses Ra8# · depth 3 iteration",
-		]);
+		).toEqual(["chooses Ra8#", "chooses Ra7", "chooses Ra6"]);
 		expect(within(card1).getByText("+2 more")).toBeTruthy();
 		fireEvent.click(within(card1).getByRole("link", { name: "+2 more" }));
 		expect(navigation.current()).toBe(exemplarHref("Tactics", 1));
@@ -427,9 +422,7 @@ describe("suite page", () => {
 		suites.set("Tactics", [
 			{
 				...first,
-				checks: [
-					{ id: 1, kind: "chosen-move", move: "Ra8#", iterations: "every" },
-				],
+				checks: [{ id: 1, kind: "chosen-move", move: "Ra8#" }],
 			},
 		]);
 		const asked: string[] = [];

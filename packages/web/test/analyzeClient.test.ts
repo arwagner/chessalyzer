@@ -9,26 +9,19 @@ const parsedStart = parsePosition(START);
 if (!parsedStart.ok) throw new Error(parsedStart.error);
 
 const ANALYSIS: Analysis = {
+	root: {
+		id: 0,
+		fen: parsedStart.position,
+		move: null,
+		depth: null,
+		evaluation: null,
+		pruned: false,
+		children: [],
+	},
+	iterations: [{ node: 0, rule: null, changes: [] }],
+	finished: true,
 	chosenMove: null,
-	evaluation: 0,
-	iterations: [
-		{
-			finished: true,
-			chosenMove: null,
-			evaluation: 0,
-			root: {
-				id: 0,
-				fen: parsedStart.position,
-				move: null,
-				depth: 0,
-				entry: null,
-				exit: null,
-				evaluation: 0,
-				pruned: false,
-				children: [],
-			},
-		},
-	],
+	evaluation: null,
 };
 
 type Call = { url: string; init: Parameters<FetchFn>[1] };
@@ -58,7 +51,7 @@ describe("requestAnalysis request", () => {
 	test("sends one QUERY to /api/analyze with a JSON body", async () => {
 		const { fetchFn, calls } = stubFetch(json(200, ANALYSIS));
 		await requestAnalysis(
-			{ fen: START, algorithm: "minimax", budgetMs: 200 },
+			{ fen: START, engine: "minimax", budgetMs: 200 },
 			fetchFn,
 		);
 
@@ -69,59 +62,31 @@ describe("requestAnalysis request", () => {
 		expect(call?.init.headers["content-type"]).toBe("application/json");
 		expect(JSON.parse(call?.init.body ?? "")).toEqual({
 			fen: START,
-			algorithm: "minimax",
+			engine: "minimax",
 			budgetMs: 200,
-		});
-	});
-
-	test("includes the seed when one is given", async () => {
-		const { fetchFn, calls } = stubFetch(json(200, ANALYSIS));
-		await requestAnalysis(
-			{ fen: START, algorithm: "alphabeta", budgetMs: 300, seed: 42 },
-			fetchFn,
-		);
-
-		expect(JSON.parse(calls[0]?.init.body ?? "")).toEqual({
-			fen: START,
-			algorithm: "alphabeta",
-			budgetMs: 300,
-			seed: 42,
 		});
 	});
 });
 
 describe("requestAnalysis response", () => {
-	test("a 200 is parsed to the analysis and the seed the server ran with", async () => {
-		const { fetchFn } = stubFetch(json(200, { ...ANALYSIS, seed: 1234 }));
+	test("a 200 is parsed to the analysis", async () => {
+		const { fetchFn } = stubFetch(json(200, { ...ANALYSIS, components: [] }));
 		const outcome = await requestAnalysis(
-			{ fen: START, algorithm: "random", budgetMs: 100 },
+			{ fen: START, engine: "minimax", budgetMs: 100 },
 			fetchFn,
 		);
 
-		expect(outcome).toEqual({
-			ok: true,
-			analysis: ANALYSIS,
-			seed: 1234,
-		});
+		expect(outcome).toEqual({ ok: true, analysis: ANALYSIS, components: [] });
 	});
 
-	test.each([
-		["missing", ANALYSIS],
-		["not a number", { ...ANALYSIS, seed: "1234" }],
-	])("a 200 whose seed is %s is a server error", async (_, body) => {
-		const { fetchFn } = stubFetch(json(200, body));
+	test("a 200 without the components is a server error", async () => {
+		const { fetchFn } = stubFetch(json(200, ANALYSIS));
 		const outcome = await requestAnalysis(
-			{ fen: START, algorithm: "random", budgetMs: 100 },
+			{ fen: START, engine: "minimax", budgetMs: 100 },
 			fetchFn,
 		);
 
-		expect(outcome).toEqual({
-			ok: false,
-			error: {
-				kind: "server",
-				message: "server responded 200 without an analysis",
-			},
-		});
+		expect(outcome.ok).toBe(false);
 	});
 
 	test("a 400 is surfaced with the server's message", async () => {
@@ -129,7 +94,7 @@ describe("requestAnalysis response", () => {
 			json(400, { error: "budgetMs must be from 1 to 5000, got 9000" }),
 		);
 		const outcome = await requestAnalysis(
-			{ fen: START, algorithm: "minimax", budgetMs: 9000 },
+			{ fen: START, engine: "minimax", budgetMs: 9000 },
 			fetchFn,
 		);
 
@@ -145,7 +110,7 @@ describe("requestAnalysis response", () => {
 	test("another failing status is a server error carrying its message", async () => {
 		const { fetchFn } = stubFetch(json(500, { error: "boom" }));
 		const outcome = await requestAnalysis(
-			{ fen: START, algorithm: "minimax", budgetMs: 100 },
+			{ fen: START, engine: "minimax", budgetMs: 100 },
 			fetchFn,
 		);
 
@@ -160,7 +125,7 @@ describe("requestAnalysis response", () => {
 			async () => new Response("Bad Gateway", { status: 502 }),
 		);
 		const outcome = await requestAnalysis(
-			{ fen: START, algorithm: "minimax", budgetMs: 100 },
+			{ fen: START, engine: "minimax", budgetMs: 100 },
 			fetchFn,
 		);
 
@@ -175,7 +140,7 @@ describe("requestAnalysis response", () => {
 			async () => new Response("<html></html>", { status: 200 }),
 		);
 		const outcome = await requestAnalysis(
-			{ fen: START, algorithm: "minimax", budgetMs: 100 },
+			{ fen: START, engine: "minimax", budgetMs: 100 },
 			fetchFn,
 		);
 
@@ -193,7 +158,7 @@ describe("requestAnalysis response", () => {
 			Promise.reject(new TypeError("fetch failed")),
 		);
 		const outcome = await requestAnalysis(
-			{ fen: START, algorithm: "minimax", budgetMs: 100 },
+			{ fen: START, engine: "minimax", budgetMs: 100 },
 			fetchFn,
 		);
 

@@ -125,9 +125,7 @@ describe("exemplar page", () => {
 	});
 
 	test("removing the exemplar asks first when it has checks, then goes back to the suite", async () => {
-		const suites = tactics([
-			{ id: 1, kind: "chosen-move", move: "Ra8", iterations: "every" },
-		]);
+		const suites = tactics([{ id: 1, kind: "chosen-move", move: "Ra8" }]);
 		const asked: string[] = [];
 		const navigation = site(suites, {
 			confirm: (message) => {
@@ -188,9 +186,7 @@ describe("editing the position", () => {
 	});
 
 	test("typing a FEN sets the position, keeping the description and checks", async () => {
-		const suites = tactics([
-			{ id: 1, kind: "chosen-move", move: "Ra8", iterations: "every" },
-		]);
+		const suites = tactics([{ id: 1, kind: "chosen-move", move: "Ra8" }]);
 		site(suites);
 		await loaded();
 
@@ -205,7 +201,7 @@ describe("editing the position", () => {
 			description: "Back rank",
 			checks: [{ id: 1 }],
 		});
-		expect(checks()).toEqual(["chooses Ra8 · every iteration"]);
+		expect(checks()).toEqual(["chooses Ra8"]);
 	});
 });
 
@@ -222,13 +218,12 @@ describe("writing checks", () => {
 		expect(screen.getByLabelText("Line").textContent).toBe("Ra8 Rxa8");
 		fireEvent.click(button("Done"));
 
-		expect(await screen.findByText("Ra8 Rxa8 · every iteration")).toBeTruthy();
+		expect(await screen.findByText("Ra8 Rxa8")).toBeTruthy();
 		expect(suites.get("Tactics")?.[0]?.checks).toEqual([
 			{
 				id: expect.any(Number),
 				kind: "variation",
 				moves: ["Ra8", "Rxa8"],
-				iterations: "every",
 			},
 		]);
 		expect(button("Clear")).toBeTruthy();
@@ -249,7 +244,7 @@ describe("writing checks", () => {
 		expect(screen.getByLabelText("Line").textContent).toBe("Rxa7");
 	});
 
-	test("Add chosen move takes one move, for the iterations picked", async () => {
+	test("Add chosen move takes one move", async () => {
 		const suites = tactics();
 		site(suites);
 		await loaded();
@@ -257,17 +252,9 @@ describe("writing checks", () => {
 		fireEvent.click(button("Add chosen move"));
 		move("a1", "a8");
 		expect(screen.queryByRole("button", { name: /^f8\b/ })).toBeNull();
-		fireEvent.change(screen.getByLabelText("Iterations"), {
-			target: { value: "depth" },
-		});
-		fireEvent.change(screen.getByLabelText("Depth"), {
-			target: { value: "3" },
-		});
 		fireEvent.click(button("Done"));
 
-		expect(
-			await screen.findByText("chooses Ra8 · depth 3 iteration"),
-		).toBeTruthy();
+		expect(await screen.findByText("chooses Ra8")).toBeTruthy();
 	});
 
 	test("Back undoes the last move, Reset clears the line, and an empty line cannot be done", async () => {
@@ -286,55 +273,45 @@ describe("writing checks", () => {
 
 	test("Edit opens a check with its moves played, and Done changes it in place", async () => {
 		const suites = tactics([
-			{ id: 1, kind: "variation", moves: ["Ra8", "Rxa8"], iterations: "last" },
-			{ id: 2, kind: "chosen-move", move: "Ra8", iterations: "every" },
+			{ id: 1, kind: "variation", moves: ["Ra8", "Rxa8"] },
+			{ id: 2, kind: "chosen-move", move: "Ra8" },
 		]);
 		site(suites);
 		await loaded();
 
-		fireEvent.click(button("Edit check: Ra8 Rxa8 · last iteration"));
+		fireEvent.click(button("Edit check: Ra8 Rxa8"));
 		expect(screen.getByLabelText("Line").textContent).toBe("Ra8 Rxa8");
-		expect(screen.getByLabelText("Iterations")).toHaveProperty("value", "last");
 		expect(
 			screen
-				.getByText("Ra8 Rxa8 · last iteration")
+				.getByText("Ra8 Rxa8", { selector: ".check-text" })
 				.closest("li")
 				?.getAttribute("aria-current"),
 		).toBe("true");
-		expect(button("Edit check: chooses Ra8 · every iteration")).toHaveProperty(
-			"disabled",
-			true,
-		);
+		expect(button("Edit check: chooses Ra8")).toHaveProperty("disabled", true);
 		fireEvent.click(button("Back"));
 		fireEvent.click(button("Back"));
 		move("a1", "a7");
 		fireEvent.click(button("Done"));
 
-		expect(await screen.findByText("Ra7 · last iteration")).toBeTruthy();
-		expect(checks()).toEqual([
-			"Ra7 · last iteration",
-			"chooses Ra8 · every iteration",
-		]);
+		expect(await screen.findByText("Ra7")).toBeTruthy();
+		expect(checks()).toEqual(["Ra7", "chooses Ra8"]);
 		expect(suites.get("Tactics")?.[0]?.checks[0]).toEqual({
 			id: 1,
 			kind: "variation",
 			moves: ["Ra7"],
-			iterations: "last",
 		});
 	});
 
 	test("Cancel leaves the check as it was and gives the board back to the position", async () => {
-		const suites = tactics([
-			{ id: 1, kind: "chosen-move", move: "Ra8", iterations: "every" },
-		]);
+		const suites = tactics([{ id: 1, kind: "chosen-move", move: "Ra8" }]);
 		site(suites);
 		await loaded();
 
-		fireEvent.click(button("Edit check: chooses Ra8 · every iteration"));
+		fireEvent.click(button("Edit check: chooses Ra8"));
 		fireEvent.click(button("Back"));
 		fireEvent.click(button("Cancel"));
 
-		expect(checks()).toEqual(["chooses Ra8 · every iteration"]);
+		expect(checks()).toEqual(["chooses Ra8"]);
 		expect(screen.queryByLabelText("Line")).toBeNull();
 		expect(button("Clear")).toBeTruthy();
 	});
@@ -361,18 +338,18 @@ describe("writing checks", () => {
 
 	test("deletes a check", async () => {
 		const suites = tactics([
-			{ id: 1, kind: "chosen-move", move: "Ra8", iterations: "every" },
-			{ id: 2, kind: "variation", moves: ["Ra8"], iterations: "last" },
+			{ id: 1, kind: "chosen-move", move: "Ra8" },
+			{ id: 2, kind: "variation", moves: ["Ra8"] },
 		]);
 		site(suites);
 		await loaded();
 
-		fireEvent.click(button("Delete check: chooses Ra8 · every iteration"));
+		fireEvent.click(button("Delete check: chooses Ra8"));
 
 		await screen.findByRole("button", {
-			name: "Delete check: Ra8 · last iteration",
+			name: "Delete check: Ra8",
 		});
-		await expect.poll(() => checks()).toEqual(["Ra8 · last iteration"]);
+		await expect.poll(() => checks()).toEqual(["Ra8"]);
 		expect(suites.get("Tactics")?.[0]?.checks.map((c) => c.id)).toEqual([2]);
 	});
 });

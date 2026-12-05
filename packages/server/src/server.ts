@@ -10,8 +10,11 @@ import {
 	analyze as coreAnalyze,
 	parseCheck,
 } from "@chessalyzer/core";
+import { type EngineStore, MAX_ENGINES, type NamedEngine } from "./engines.ts";
 import {
 	parseAnalyzeRequest,
+	parseEngineBody,
+	parseEngineEdit,
 	parseExemplarBody,
 	parseExemplarEdit,
 	parseSuiteBody,
@@ -27,13 +30,12 @@ import {
 } from "./suites.ts";
 
 export type ServerDeps = {
-	/** Where a seed comes from when the request has none. Injected so tests can pin it. */
-	readonly newSeed: () => number;
 	/** The clock every analysis budget is measured against. Injected so tests can analyze on fake time. */
 	readonly clock: Clock;
 	/** Defaults to core's; injectable so tests can make it fail. */
 	readonly analyze?: typeof coreAnalyze;
 	readonly suites: SuiteStore;
+	readonly engines: EngineStore;
 };
 
 export type RunningServer = {
@@ -42,12 +44,13 @@ export type RunningServer = {
 	readonly close: () => Promise<void>;
 };
 
+const ANALYZE_PATH = "/api/analyze";
 // /api/search is the route's name from before "analyze" replaced "search". The deploy's health checks
-// (.github/workflows/deploy.yml and millwright's deploy script) still call it, so it stays until they move.
-const ANALYZE_PATHS: ReadonlySet<string> = new Set([
-	"/api/analyze",
-	"/api/search",
-]);
+// (.github/workflows/deploy.yml and millwright's deploy script) still call it, naming an algorithm from
+// before engines, so it stays, analyzing with an engine of no components, until they move.
+const LEGACY_ANALYZE_PATH = "/api/search";
+const ENGINES_PATH = "/api/engines";
+const ENGINE_PATH = /^\/api\/engines\/([^/]+)$/;
 const SUITES_PATH = "/api/suites";
 const SUITE_PATH = /^\/api\/suites\/([^/]+)$/;
 const EXEMPLARS_PATH = /^\/api\/suites\/([^/]+)\/exemplars$/;
@@ -92,10 +95,33 @@ async function handle(
 ): Promise<void> {
 	// The base only exists to let URL parse a path; the host header is never trusted for routing.
 	const { pathname } = new URL(req.url ?? "/", "http://localhost");
-	if (ANALYZE_PATHS.has(pathname)) {
+	if (pathname === ANALYZE_PATH || pathname === LEGACY_ANALYZE_PATH) {
 		// QUERY rather than POST: analyzing is safe and idempotent, so caches and retries may treat it like
 		// GET, but its input is a body rather than a query string.
-		if (allowed(req, res, ["QUERY"])) await handleAnalyze(req, res, deps);
+		if (allowed(req, res, ["QUERY"])) {
+			await handleAnalyze(req, res, deps, pathname === LEGACY_ANALYZE_PATH);
+		}
+		return;
+	}
+	if (pathname === ENGINES_PATH) {
+		if (!allowed(req, res, ["GET", "POST"])) return;
+		if (req.method === "GET") {
+			sendJson(res, 200, { engines: deps.engines.list() });
+		} else {
+			await handleCreateEngine(req, res, deps.engines);
+		}
+		return;
+	}
+	const engine = ENGINE_PATH.exec(pathname);
+	if (engine !== null) {
+		if (!allowed(req, res, ["GET", "PATCH", "DELETE"])) return;
+		const name = segment(engine[1], res);
+		if (name === undefined) return;
+		if (req.method === "GET") handleGetEngine(res, deps.engines, name);
+		else if (req.method === "PATCH")
+			await handleEditEngine(req, res, deps.engines, name);
+		else if (deps.engines.remove(name).ok) sendEmpty(res);
+		else sendJson(res, 404, { error: `no engine named ${name}` });
 		return;
 	}
 	if (pathname === SUITES_PATH) {
@@ -431,21 +457,99 @@ async function handleAnalyze(
 	req: IncomingMessage,
 	res: ServerResponse,
 	deps: ServerDeps,
+	legacy: boolean,
 ): Promise<void> {
-	const parsed = parseAnalyzeRequest(await readBody(req));
+	const parsed = parseAnalyzeRequest(await readBody(req), { legacy });
 	if (!parsed.ok) {
 		sendJson(res, 400, { error: parsed.error });
 		return;
 	}
-	const { position, algorithm, budgetMs } = parsed.request;
-	const seed = parsed.request.seed ?? deps.newSeed();
-	// Echoed so any response, including one whose seed the server picked, can be replayed exactly.
+	const { position, engine, budgetMs } = parsed.request;
+	const found = engine === null ? null : deps.engines.get(engine);
+	if (found === undefined) {
+		sendJson(res, 400, { error: `no engine named ${engine}` });
+		return;
+	}
+	const components = found?.components ?? [];
 	const analysis = (deps.analyze ?? coreAnalyze)(
 		position,
-		{ algorithm, budgetMs, seed },
-		{ clock: deps.clock },
+		components,
+		budgetMs,
+		{
+			clock: deps.clock,
+		},
 	);
-	sendJson(res, 200, { ...analysis, seed });
+	// With the components it ran, since an iteration names its rule by place and the engine may change after.
+	sendJson(res, 200, { ...analysis, components });
+}
+
+async function handleCreateEngine(
+	req: IncomingMessage,
+	res: ServerResponse,
+	engines: EngineStore,
+): Promise<void> {
+	const name = parseEngineBody(await readBody(req));
+	if (!name.ok) {
+		sendJson(res, 400, { error: name.error });
+		return;
+	}
+	const created = engines.create(name.value);
+	if (created.ok) {
+		sendJson(res, 201, { engine: { name: name.value, components: [] } });
+	} else if (created.reason === "exists") {
+		sendJson(res, 409, {
+			error: `an engine named ${name.value} already exists`,
+		});
+	} else {
+		sendJson(res, 400, {
+			error: `there can be at most ${MAX_ENGINES} engines`,
+		});
+	}
+}
+
+function handleGetEngine(
+	res: ServerResponse,
+	engines: EngineStore,
+	name: string,
+): void {
+	const engine = engines.get(name);
+	if (engine === undefined) {
+		sendJson(res, 404, { error: `no engine named ${name}` });
+	} else {
+		sendJson(res, 200, { engine: engineJson(engine) });
+	}
+}
+
+async function handleEditEngine(
+	req: IncomingMessage,
+	res: ServerResponse,
+	engines: EngineStore,
+	name: string,
+): Promise<void> {
+	const change = parseEngineEdit(await readBody(req));
+	if (!change.ok) {
+		sendJson(res, 400, { error: change.error });
+		return;
+	}
+	const edited = engines.edit(name, change.value);
+	if (!edited.ok) {
+		if (edited.reason === "exists") {
+			sendJson(res, 409, {
+				error: `an engine named ${change.value.name} already exists`,
+			});
+		} else sendJson(res, 404, { error: `no engine named ${name}` });
+		return;
+	}
+	const engine = engines.get(change.value.name ?? name);
+	if (engine === undefined) {
+		sendJson(res, 404, { error: `no engine named ${name}` });
+	} else {
+		sendJson(res, 200, { engine: engineJson(engine) });
+	}
+}
+
+function engineJson(engine: NamedEngine) {
+	return { name: engine.name, components: engine.components };
 }
 
 async function readBody(req: IncomingMessage): Promise<string> {

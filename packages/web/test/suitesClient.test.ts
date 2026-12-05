@@ -135,9 +135,7 @@ describe("getSuite", () => {
 					number: 1,
 					fen: FEN,
 					description: null,
-					checks: [
-						{ id: 4, kind: "chosen-move", move: "Ra8#", iterations: "every" },
-					],
+					checks: [{ id: 4, kind: "chosen-move", move: "Ra8#" }],
 				},
 			],
 		};
@@ -248,7 +246,6 @@ describe("addCheck", () => {
 		const check = {
 			kind: "variation",
 			moves: ["Ra8#"],
-			iterations: { depth: 1 },
 		} as const;
 		const { fetchFn, calls } = stub(201, { check: { id: 7, ...check } });
 		expect(await addCheck("Tactics", 1, check, fetchFn)).toEqual({
@@ -286,7 +283,6 @@ describe("updateCheck", () => {
 		const check = {
 			kind: "chosen-move",
 			move: "Ra8#",
-			iterations: "last",
 		} as const;
 		const { fetchFn, calls } = stub(200, { check: { id: 7, ...check } });
 		expect(await updateCheck("Tactics", 2, 7, check, fetchFn)).toEqual({
