@@ -71,7 +71,7 @@ export type BodyResult<T> =
 	| { readonly ok: true; readonly value: T }
 	| { readonly ok: false; readonly error: string };
 
-/** A new suite's name, trimmed so " Tactics" and "Tactics" cannot become two suites. */
+/** A suite's name, new or renamed to, trimmed so " Tactics" and "Tactics" cannot become two suites. */
 export function parseSuiteBody(text: string): BodyResult<string> {
 	const body = jsonObject(text);
 	if (!body.ok) return body;
@@ -87,15 +87,52 @@ export function parseSuiteBody(text: string): BodyResult<string> {
 	return { ok: true, value: trimmed };
 }
 
-export function parseExemplarBody(text: string): BodyResult<Position> {
+export const MAX_DESCRIPTION_LENGTH = 500;
+
+export type ExemplarBody = {
+	readonly position: Position;
+	readonly description: string | null;
+};
+
+/** The description may be left out: an exemplar is added with none. */
+export function parseExemplarBody(text: string): BodyResult<ExemplarBody> {
 	const body = jsonObject(text);
 	if (!body.ok) return body;
-	const { fen } = body.value;
+	const { fen, description } = body.value;
 	if (typeof fen !== "string") return failBody("fen must be a string");
 	const parsed = parsePosition(fen);
-	return parsed.ok
-		? { ok: true, value: parsed.position }
-		: failBody(parsed.error);
+	if (!parsed.ok) return failBody(parsed.error);
+	const described = parseDescription(description ?? null);
+	if (!described.ok) return described;
+	return {
+		ok: true,
+		value: { position: parsed.position, description: described.value },
+	};
+}
+
+/** Setting a description must say what to: a string, or null to clear it. */
+export function parseDescriptionBody(text: string): BodyResult<string | null> {
+	const body = jsonObject(text);
+	if (!body.ok) return body;
+	if (!("description" in body.value)) {
+		return failBody("description must be a string or null");
+	}
+	return parseDescription(body.value.description);
+}
+
+/** Trimmed, and blank counts as none, so an emptied field clears the description rather than keeping spaces. */
+function parseDescription(value: unknown): BodyResult<string | null> {
+	if (value === null) return { ok: true, value: null };
+	if (typeof value !== "string") {
+		return failBody("description must be a string or null");
+	}
+	const trimmed = value.trim();
+	if (trimmed.length > MAX_DESCRIPTION_LENGTH) {
+		return failBody(
+			`description must be at most ${MAX_DESCRIPTION_LENGTH} characters, got ${trimmed.length}`,
+		);
+	}
+	return { ok: true, value: trimmed === "" ? null : trimmed };
 }
 
 function jsonObject(text: string): BodyResult<Record<string, unknown>> {

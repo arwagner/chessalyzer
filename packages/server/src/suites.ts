@@ -14,6 +14,22 @@ export type CreateResult =
 	| { readonly ok: true }
 	| { readonly ok: false; readonly reason: "exists" | "full" };
 
+export type Exemplar = {
+	readonly position: Position;
+	/** null when the editor has not given one. */
+	readonly description: string | null;
+};
+
+export type Suite = {
+	readonly name: string;
+	/** In the order they were added. */
+	readonly exemplars: readonly Exemplar[];
+};
+
+export type ChangeResult<R extends string> =
+	| { readonly ok: true }
+	| { readonly ok: false; readonly reason: R };
+
 export type AddResult =
 	| { readonly ok: true; readonly suite: SuiteSummary }
 	| {
@@ -26,8 +42,29 @@ export type SuiteStore = {
 	/** By name. */
 	readonly list: () => SuiteSummary[];
 	readonly create: (name: string) => CreateResult;
-	/** An exemplar starts as just its position; checks come later. */
-	readonly addExemplar: (suite: string, position: Position) => AddResult;
+	readonly get: (name: string) => Suite | undefined;
+	readonly rename: (
+		from: string,
+		to: string,
+	) => ChangeResult<"no-suite" | "exists">;
+	/** Takes the suite's exemplars with it. */
+	readonly remove: (name: string) => ChangeResult<"no-suite">;
+	/** An exemplar starts as its position and an optional description; checks come later. */
+	readonly addExemplar: (
+		suite: string,
+		position: Position,
+		description?: string | null,
+	) => AddResult;
+	/** `null` clears the description. */
+	readonly describeExemplar: (
+		suite: string,
+		position: Position,
+		description: string | null,
+	) => ChangeResult<"no-suite" | "no-exemplar">;
+	readonly removeExemplar: (
+		suite: string,
+		position: Position,
+	) => ChangeResult<"no-suite" | "no-exemplar">;
 	readonly close: () => void;
 };
 
@@ -40,6 +77,7 @@ const SCHEMA = `
 		id INTEGER PRIMARY KEY,
 		suite_id INTEGER NOT NULL REFERENCES suites (id),
 		fen TEXT NOT NULL,
+		description TEXT,
 		UNIQUE (suite_id, fen)
 	);
 `;
@@ -49,6 +87,11 @@ export function openSuiteStore(path: string): SuiteStore {
 	const db = new DatabaseSync(path);
 	db.exec("PRAGMA foreign_keys = ON;");
 	db.exec(SCHEMA);
+	// Files made before exemplars had descriptions keep their old table, which CREATE IF NOT EXISTS leaves be.
+	const columns = db.prepare("PRAGMA table_info(exemplars)").all();
+	if (!columns.some((column) => column.name === "description")) {
+		db.exec("ALTER TABLE exemplars ADD COLUMN description TEXT");
+	}
 
 	const listSuites = db.prepare(`
 		SELECT s.name AS name, COUNT(e.id) AS exemplarCount
@@ -65,8 +108,23 @@ export function openSuiteStore(path: string): SuiteStore {
 		"SELECT 1 FROM exemplars WHERE suite_id = ? AND fen = ?",
 	);
 	const insertExemplar = db.prepare(
-		"INSERT INTO exemplars (suite_id, fen) VALUES (?, ?)",
+		"INSERT INTO exemplars (suite_id, fen, description) VALUES (?, ?, ?)",
 	);
+	const listExemplars = db.prepare(
+		"SELECT fen, description FROM exemplars WHERE suite_id = ? ORDER BY id",
+	);
+	const renameSuite = db.prepare("UPDATE suites SET name = ? WHERE id = ?");
+	const deleteExemplars = db.prepare(
+		"DELETE FROM exemplars WHERE suite_id = ?",
+	);
+	const deleteSuite = db.prepare("DELETE FROM suites WHERE id = ?");
+	const updateDescription = db.prepare(
+		"UPDATE exemplars SET description = ? WHERE suite_id = ? AND fen = ?",
+	);
+	const deleteExemplar = db.prepare(
+		"DELETE FROM exemplars WHERE suite_id = ? AND fen = ?",
+	);
+	const suiteId = (name: string) => findSuite.get(name)?.id;
 
 	// One server process is the only writer, and node:sqlite is synchronous, so a check followed by its write
 	// cannot interleave with another request's.
@@ -82,14 +140,60 @@ export function openSuiteStore(path: string): SuiteStore {
 			insertSuite.run(name);
 			return { ok: true };
 		},
-		addExemplar(suite, position) {
-			const id = findSuite.get(suite)?.id;
+		get(name) {
+			const id = suiteId(name);
+			if (id === undefined) return undefined;
+			return {
+				name,
+				exemplars: listExemplars.all(id).map((row) => ({
+					position: String(row.fen) as Position,
+					description:
+						row.description === null ? null : String(row.description),
+				})),
+			};
+		},
+		rename(from, to) {
+			const id = suiteId(from);
+			if (id === undefined) return refuse("no-suite");
+			if (from === to) return { ok: true };
+			if (suiteId(to) !== undefined) return refuse("exists");
+			renameSuite.run(to, id);
+			return { ok: true };
+		},
+		remove(name) {
+			const id = suiteId(name);
+			if (id === undefined) return refuse("no-suite");
+			db.exec("BEGIN");
+			try {
+				deleteExemplars.run(id);
+				deleteSuite.run(id);
+				db.exec("COMMIT");
+			} catch (error) {
+				db.exec("ROLLBACK");
+				throw error;
+			}
+			return { ok: true };
+		},
+		describeExemplar(suite, position, description) {
+			const id = suiteId(suite);
+			if (id === undefined) return refuse("no-suite");
+			const { changes } = updateDescription.run(description, id, position);
+			return changes === 0 ? refuse("no-exemplar") : { ok: true };
+		},
+		removeExemplar(suite, position) {
+			const id = suiteId(suite);
+			if (id === undefined) return refuse("no-suite");
+			const { changes } = deleteExemplar.run(id, position);
+			return changes === 0 ? refuse("no-exemplar") : { ok: true };
+		},
+		addExemplar(suite, position, description = null) {
+			const id = suiteId(suite);
 			if (id === undefined) return refuse("no-suite");
 			if (findExemplar.get(id, position) !== undefined)
 				return refuse("duplicate");
 			const count = Number(countExemplars.get(id)?.n);
 			if (count >= MAX_EXEMPLARS_PER_SUITE) return refuse("full");
-			insertExemplar.run(id, position);
+			insertExemplar.run(id, position, description);
 			return { ok: true, suite: { name: suite, exemplarCount: count + 1 } };
 		},
 		close: () => db.close(),

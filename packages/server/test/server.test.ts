@@ -347,9 +347,159 @@ describe("suites", () => {
 		expect(response.status).toBe(400);
 	});
 
+	test("POST /api/suites/:name/exemplars keeps a trimmed description, and GET /api/suites/:name gives back the suite", async () => {
+		await send("POST", "/api/suites", { name: "Back rank" });
+		await send("POST", "/api/suites/Back%20rank/exemplars", {
+			fen: MATE_IN_ONE,
+			description: "  Ra8 mates ",
+		});
+		await send("POST", "/api/suites/Back%20rank/exemplars", {
+			fen: START,
+			description: "   ",
+		});
+		const response = await send("GET", "/api/suites/Back%20rank");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({
+			suite: {
+				name: "Back rank",
+				exemplars: [
+					{ fen: MATE_IN_ONE, description: "Ra8 mates" },
+					{ fen: START, description: null },
+				],
+			},
+		});
+	});
+
+	test("a description over 500 characters is a 400", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		const response = await send("POST", "/api/suites/Tactics/exemplars", {
+			fen: START,
+			description: "x".repeat(501),
+		});
+		expect(response.status).toBe(400);
+		expect(await errorOf(response)).toMatch(/500/);
+	});
+
+	test("getting a suite that does not exist is a 404", async () => {
+		const response = await send("GET", "/api/suites/Nope");
+		expect(response.status).toBe(404);
+		expect(await errorOf(response)).toMatch(/Nope/);
+	});
+
+	test("PATCH /api/suites/:name renames the suite to the trimmed name", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		await send("POST", "/api/suites/Tactics/exemplars", { fen: START });
+		const renamed = await send("PATCH", "/api/suites/Tactics", {
+			name: " Combinations ",
+		});
+		expect(renamed.status).toBe(200);
+		expect(await renamed.json()).toEqual({
+			suite: { name: "Combinations", exemplarCount: 1 },
+		});
+		expect(await (await send("GET", "/api/suites")).json()).toEqual({
+			suites: [{ name: "Combinations", exemplarCount: 1 }],
+		});
+	});
+
+	test("renaming onto another suite's name is a 409, an unknown suite a 404, a blank name a 400", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		await send("POST", "/api/suites", { name: "Endgames" });
+		const taken = await send("PATCH", "/api/suites/Tactics", {
+			name: "Endgames",
+		});
+		expect(taken.status).toBe(409);
+		expect(await errorOf(taken)).toMatch(/Endgames/);
+		const unknown = await send("PATCH", "/api/suites/Nope", { name: "X" });
+		expect(unknown.status).toBe(404);
+		const blank = await send("PATCH", "/api/suites/Tactics", { name: " " });
+		expect(blank.status).toBe(400);
+	});
+
+	test("DELETE /api/suites/:name deletes the suite", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		await send("POST", "/api/suites/Tactics/exemplars", { fen: START });
+		const deleted = await send("DELETE", "/api/suites/Tactics");
+		expect(deleted.status).toBe(204);
+		expect(await (await send("GET", "/api/suites")).json()).toEqual({
+			suites: [],
+		});
+		expect((await send("DELETE", "/api/suites/Tactics")).status).toBe(404);
+	});
+
+	const exemplarPath = (suite: string, fen: string) =>
+		`/api/suites/${encodeURIComponent(suite)}/exemplars/${encodeURIComponent(fen)}`;
+
+	test("PATCH /api/suites/:name/exemplars/:fen sets, then clears, the description", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		await send("POST", "/api/suites/Tactics/exemplars", { fen: MATE_IN_ONE });
+		const set = await send("PATCH", exemplarPath("Tactics", MATE_IN_ONE), {
+			description: " Ra8 mates ",
+		});
+		expect(set.status).toBe(200);
+		expect(await set.json()).toEqual({
+			exemplar: { fen: MATE_IN_ONE, description: "Ra8 mates" },
+		});
+		const cleared = await send("PATCH", exemplarPath("Tactics", MATE_IN_ONE), {
+			description: null,
+		});
+		expect(await cleared.json()).toEqual({
+			exemplar: { fen: MATE_IN_ONE, description: null },
+		});
+	});
+
+	test("describing needs a description key, and an exemplar that is there", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		await send("POST", "/api/suites/Tactics/exemplars", { fen: START });
+		const missing = await send("PATCH", exemplarPath("Tactics", START), {});
+		expect(missing.status).toBe(400);
+		const absent = await send("PATCH", exemplarPath("Tactics", MATE_IN_ONE), {
+			description: "x",
+		});
+		expect(absent.status).toBe(404);
+		expect(await errorOf(absent)).toMatch(/not in Tactics/);
+		const noSuite = await send("PATCH", exemplarPath("Nope", START), {
+			description: "x",
+		});
+		expect(noSuite.status).toBe(404);
+		expect(await errorOf(noSuite)).toMatch(/no suite named Nope/);
+	});
+
+	test("DELETE /api/suites/:name/exemplars/:fen removes the exemplar", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		await send("POST", "/api/suites/Tactics/exemplars", { fen: START });
+		await send("POST", "/api/suites/Tactics/exemplars", { fen: MATE_IN_ONE });
+		const removed = await send("DELETE", exemplarPath("Tactics", START));
+		expect(removed.status).toBe(204);
+		expect(await (await send("GET", "/api/suites/Tactics")).json()).toEqual({
+			suite: {
+				name: "Tactics",
+				exemplars: [{ fen: MATE_IN_ONE, description: null }],
+			},
+		});
+		expect((await send("DELETE", exemplarPath("Tactics", START))).status).toBe(
+			404,
+		);
+	});
+
+	test("an exemplar path whose position is not a FEN is a 400", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		const response = await send(
+			"DELETE",
+			"/api/suites/Tactics/exemplars/not%20a%20fen",
+		);
+		expect(response.status).toBe(400);
+		expect(await errorOf(response)).toMatch(/FEN/);
+	});
+
 	test.each([
 		["PUT", "/api/suites", "GET, POST"],
 		["GET", "/api/suites/Tactics/exemplars", "POST"],
+		["POST", "/api/suites/Tactics", "GET, PATCH, DELETE"],
+		[
+			"GET",
+			`/api/suites/Tactics/exemplars/${encodeURIComponent(START)}`,
+			"PATCH, DELETE",
+		],
 	])(
 		"%s %s is a 405 that names the allowed methods",
 		async (method, path, allow) => {

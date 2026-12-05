@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { type Position, parsePosition } from "@chessalyzer/core";
 import { describe, expect, test } from "vitest";
 import {
@@ -127,6 +128,146 @@ describe("suite store", () => {
 			const second = openSuiteStore(file);
 			expect(second.list()).toEqual([{ name: "Tactics", exemplarCount: 1 }]);
 			second.close();
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("gets a suite with its exemplars in the order they were added, with their descriptions", () => {
+		const suites = store();
+		suites.create("Tactics");
+		suites.addExemplar("Tactics", AFTER_E4, "King's pawn");
+		suites.addExemplar("Tactics", START);
+		expect(suites.get("Tactics")).toEqual({
+			name: "Tactics",
+			exemplars: [
+				{ position: AFTER_E4, description: "King's pawn" },
+				{ position: START, description: null },
+			],
+		});
+	});
+
+	test("getting a suite that does not exist gives undefined", () => {
+		expect(store().get("Nope")).toBeUndefined();
+	});
+
+	test("renames a suite, keeping its exemplars", () => {
+		const suites = store();
+		suites.create("Tactics");
+		suites.addExemplar("Tactics", START);
+		expect(suites.rename("Tactics", "Combinations")).toEqual({ ok: true });
+		expect(suites.get("Tactics")).toBeUndefined();
+		expect(suites.get("Combinations")?.exemplars).toHaveLength(1);
+	});
+
+	test("renaming a suite to its own name is allowed", () => {
+		const suites = store();
+		suites.create("Tactics");
+		expect(suites.rename("Tactics", "Tactics")).toEqual({ ok: true });
+	});
+
+	test("refuses to rename onto another suite's name, or a suite that does not exist", () => {
+		const suites = store();
+		suites.create("Tactics");
+		suites.create("Endgames");
+		expect(suites.rename("Tactics", "Endgames")).toEqual({
+			ok: false,
+			reason: "exists",
+		});
+		expect(suites.rename("Nope", "Other")).toEqual({
+			ok: false,
+			reason: "no-suite",
+		});
+	});
+
+	test("deletes a suite and its exemplars, so the name and positions are free again", () => {
+		const suites = store();
+		suites.create("Tactics");
+		suites.addExemplar("Tactics", START);
+		expect(suites.remove("Tactics")).toEqual({ ok: true });
+		expect(suites.list()).toEqual([]);
+		suites.create("Tactics");
+		expect(suites.get("Tactics")?.exemplars).toEqual([]);
+		expect(suites.remove("Nope")).toEqual({ ok: false, reason: "no-suite" });
+	});
+
+	test("sets and clears an exemplar's description", () => {
+		const suites = store();
+		suites.create("Tactics");
+		suites.addExemplar("Tactics", START);
+		expect(suites.describeExemplar("Tactics", START, "Opening")).toEqual({
+			ok: true,
+		});
+		expect(suites.get("Tactics")?.exemplars).toEqual([
+			{ position: START, description: "Opening" },
+		]);
+		suites.describeExemplar("Tactics", START, null);
+		expect(suites.get("Tactics")?.exemplars).toEqual([
+			{ position: START, description: null },
+		]);
+	});
+
+	test("describing or removing an exemplar that is not there says which part is missing", () => {
+		const suites = store();
+		suites.create("Tactics");
+		expect(suites.describeExemplar("Nope", START, "x")).toEqual({
+			ok: false,
+			reason: "no-suite",
+		});
+		expect(suites.describeExemplar("Tactics", START, "x")).toEqual({
+			ok: false,
+			reason: "no-exemplar",
+		});
+		expect(suites.removeExemplar("Nope", START)).toEqual({
+			ok: false,
+			reason: "no-suite",
+		});
+		expect(suites.removeExemplar("Tactics", START)).toEqual({
+			ok: false,
+			reason: "no-exemplar",
+		});
+	});
+
+	test("removes an exemplar from one suite only", () => {
+		const suites = store();
+		suites.create("Tactics");
+		suites.create("Endgames");
+		suites.addExemplar("Tactics", START);
+		suites.addExemplar("Tactics", AFTER_E4);
+		suites.addExemplar("Endgames", START);
+		expect(suites.removeExemplar("Tactics", START)).toEqual({ ok: true });
+		expect(suites.get("Tactics")?.exemplars).toEqual([
+			{ position: AFTER_E4, description: null },
+		]);
+		expect(suites.get("Endgames")?.exemplars).toHaveLength(1);
+	});
+
+	test("opens a file made before exemplars had descriptions, keeping what it holds", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "chessalyzer-"));
+		try {
+			const file = join(dir, "suites.sqlite");
+			const old = new DatabaseSync(file);
+			old.exec(`
+				CREATE TABLE suites (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+				CREATE TABLE exemplars (
+					id INTEGER PRIMARY KEY,
+					suite_id INTEGER NOT NULL REFERENCES suites (id),
+					fen TEXT NOT NULL,
+					UNIQUE (suite_id, fen)
+				);
+				INSERT INTO suites (id, name) VALUES (1, 'Tactics');
+			`);
+			old
+				.prepare("INSERT INTO exemplars (suite_id, fen) VALUES (1, ?)")
+				.run(START);
+			old.close();
+			const suites = openSuiteStore(file);
+			expect(suites.get("Tactics")?.exemplars).toEqual([
+				{ position: START, description: null },
+			]);
+			suites.describeExemplar("Tactics", START, "Opening");
+			expect(suites.get("Tactics")?.exemplars[0]?.description).toBe("Opening");
+			suites.close();
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}

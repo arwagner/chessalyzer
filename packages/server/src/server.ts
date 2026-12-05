@@ -5,9 +5,15 @@ import {
 	type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
-import { type Clock, analyze as coreAnalyze } from "@chessalyzer/core";
+import {
+	type Clock,
+	analyze as coreAnalyze,
+	type Position,
+	parsePosition,
+} from "@chessalyzer/core";
 import {
 	parseAnalyzeRequest,
+	parseDescriptionBody,
 	parseExemplarBody,
 	parseSuiteBody,
 } from "./request.ts";
@@ -40,7 +46,10 @@ const ANALYZE_PATHS: ReadonlySet<string> = new Set([
 	"/api/search",
 ]);
 const SUITES_PATH = "/api/suites";
+const SUITE_PATH = /^\/api\/suites\/([^/]+)$/;
 const EXEMPLARS_PATH = /^\/api\/suites\/([^/]+)\/exemplars$/;
+// The position is URL-encoded into one segment: a FEN's slashes become %2F.
+const EXEMPLAR_PATH = /^\/api\/suites\/([^/]+)\/exemplars\/([^/]+)$/;
 
 export function createServer(deps: ServerDeps): Server {
 	return createHttpServer((req, res) => {
@@ -93,20 +102,64 @@ async function handle(
 		}
 		return;
 	}
+	const suite = SUITE_PATH.exec(pathname);
+	if (suite !== null) {
+		if (!allowed(req, res, ["GET", "PATCH", "DELETE"])) return;
+		const name = segment(suite[1], res);
+		if (name === undefined) return;
+		if (req.method === "GET") handleGetSuite(res, deps.suites, name);
+		else if (req.method === "PATCH")
+			await handleRenameSuite(req, res, deps.suites, name);
+		else handleDeleteSuite(res, deps.suites, name);
+		return;
+	}
 	const exemplars = EXEMPLARS_PATH.exec(pathname);
-	if (exemplars?.[1] !== undefined) {
+	if (exemplars !== null) {
 		if (!allowed(req, res, ["POST"])) return;
-		let suite: string;
-		try {
-			suite = decodeURIComponent(exemplars[1]);
-		} catch {
-			sendJson(res, 400, { error: "suite name in the path is not valid" });
+		const name = segment(exemplars[1], res);
+		if (name === undefined) return;
+		await handleAddExemplar(req, res, deps.suites, name);
+		return;
+	}
+	const exemplar = EXEMPLAR_PATH.exec(pathname);
+	if (exemplar !== null) {
+		if (!allowed(req, res, ["PATCH", "DELETE"])) return;
+		const name = segment(exemplar[1], res);
+		if (name === undefined) return;
+		const fen = segment(exemplar[2], res);
+		if (fen === undefined) return;
+		const position = parsePosition(fen);
+		if (!position.ok) {
+			sendJson(res, 400, { error: position.error });
 			return;
 		}
-		await handleAddExemplar(req, res, deps.suites, suite);
+		if (req.method === "PATCH") {
+			await handleDescribeExemplar(
+				req,
+				res,
+				deps.suites,
+				name,
+				position.position,
+			);
+		} else {
+			handleRemoveExemplar(res, deps.suites, name, position.position);
+		}
 		return;
 	}
 	sendJson(res, 404, { error: `no route for ${pathname}` });
+}
+
+/** A decoded path segment, or undefined once a 400 has been sent for a malformed one. */
+function segment(
+	raw: string | undefined,
+	res: ServerResponse,
+): string | undefined {
+	try {
+		return decodeURIComponent(raw ?? "");
+	} catch {
+		sendJson(res, 400, { error: "the path is not validly URL-encoded" });
+		return undefined;
+	}
 }
 
 /** Answers a method outside `methods` with a 405 naming them, and says whether to go on. */
@@ -143,18 +196,74 @@ async function handleCreateSuite(
 	}
 }
 
+function handleGetSuite(
+	res: ServerResponse,
+	suites: SuiteStore,
+	name: string,
+): void {
+	const suite = suites.get(name);
+	if (suite === undefined) {
+		sendJson(res, 404, { error: `no suite named ${name}` });
+		return;
+	}
+	sendJson(res, 200, {
+		suite: {
+			name: suite.name,
+			exemplars: suite.exemplars.map(({ position, description }) => ({
+				fen: position,
+				description,
+			})),
+		},
+	});
+}
+
+async function handleRenameSuite(
+	req: IncomingMessage,
+	res: ServerResponse,
+	suites: SuiteStore,
+	name: string,
+): Promise<void> {
+	const to = parseSuiteBody(await readBody(req));
+	if (!to.ok) {
+		sendJson(res, 400, { error: to.error });
+		return;
+	}
+	const renamed = suites.rename(name, to.value);
+	if (renamed.ok) {
+		const exemplarCount = suites.get(to.value)?.exemplars.length ?? 0;
+		sendJson(res, 200, { suite: { name: to.value, exemplarCount } });
+	} else if (renamed.reason === "no-suite") {
+		sendJson(res, 404, { error: `no suite named ${name}` });
+	} else {
+		sendJson(res, 409, { error: `a suite named ${to.value} already exists` });
+	}
+}
+
+function handleDeleteSuite(
+	res: ServerResponse,
+	suites: SuiteStore,
+	name: string,
+): void {
+	if (suites.remove(name).ok) sendEmpty(res);
+	else sendJson(res, 404, { error: `no suite named ${name}` });
+}
+
 async function handleAddExemplar(
 	req: IncomingMessage,
 	res: ServerResponse,
 	suites: SuiteStore,
 	suite: string,
 ): Promise<void> {
-	const position = parseExemplarBody(await readBody(req));
-	if (!position.ok) {
-		sendJson(res, 400, { error: position.error });
+	const body = parseExemplarBody(await readBody(req));
+	if (!body.ok) {
+		sendJson(res, 400, { error: body.error });
 		return;
 	}
-	const added = suites.addExemplar(suite, position.value);
+	const added = suites.addExemplar(
+		suite,
+		body.value.position,
+		body.value.description,
+	);
 	if (added.ok) {
 		sendJson(res, 201, { suite: added.suite });
 	} else if (added.reason === "no-suite") {
@@ -166,6 +275,52 @@ async function handleAddExemplar(
 			error: `a suite can hold at most ${MAX_EXEMPLARS_PER_SUITE} exemplars`,
 		});
 	}
+}
+
+async function handleDescribeExemplar(
+	req: IncomingMessage,
+	res: ServerResponse,
+	suites: SuiteStore,
+	suite: string,
+	position: Position,
+): Promise<void> {
+	const description = parseDescriptionBody(await readBody(req));
+	if (!description.ok) {
+		sendJson(res, 400, { error: description.error });
+		return;
+	}
+	const described = suites.describeExemplar(suite, position, description.value);
+	if (described.ok) {
+		sendJson(res, 200, {
+			exemplar: { fen: position, description: description.value },
+		});
+	} else {
+		sendMissing(res, suite, described.reason);
+	}
+}
+
+function handleRemoveExemplar(
+	res: ServerResponse,
+	suites: SuiteStore,
+	suite: string,
+	position: Position,
+): void {
+	const removed = suites.removeExemplar(suite, position);
+	if (removed.ok) sendEmpty(res);
+	else sendMissing(res, suite, removed.reason);
+}
+
+function sendMissing(
+	res: ServerResponse,
+	suite: string,
+	reason: "no-suite" | "no-exemplar",
+): void {
+	sendJson(res, 404, {
+		error:
+			reason === "no-suite"
+				? `no suite named ${suite}`
+				: `that position is not in ${suite}`,
+	});
 }
 
 async function handleAnalyze(
@@ -203,6 +358,11 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 	res.statusCode = status;
 	res.setHeader("content-type", "application/json; charset=utf-8");
 	res.end(JSON.stringify(body));
+}
+
+function sendEmpty(res: ServerResponse): void {
+	res.statusCode = 204;
+	res.end();
 }
 
 function close(server: Server): Promise<void> {

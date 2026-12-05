@@ -12,9 +12,11 @@ export {
 	startServer,
 } from "./server.ts";
 export {
+	type Exemplar,
 	MAX_EXEMPLARS_PER_SUITE,
 	MAX_SUITES,
 	openSuiteStore,
+	type Suite,
 	type SuiteStore,
 	type SuiteSummary,
 } from "./suites.ts";
