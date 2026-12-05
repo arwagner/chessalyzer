@@ -363,8 +363,8 @@ describe("suites", () => {
 			suite: {
 				name: "Back rank",
 				exemplars: [
-					{ fen: MATE_IN_ONE, description: "Ra8 mates" },
-					{ fen: START, description: null },
+					{ fen: MATE_IN_ONE, description: "Ra8 mates", checks: [] },
+					{ fen: START, description: null, checks: [] },
 				],
 			},
 		});
@@ -473,7 +473,7 @@ describe("suites", () => {
 		expect(await (await send("GET", "/api/suites/Tactics")).json()).toEqual({
 			suite: {
 				name: "Tactics",
-				exemplars: [{ fen: MATE_IN_ONE, description: null }],
+				exemplars: [{ fen: MATE_IN_ONE, description: null, checks: [] }],
 			},
 		});
 		expect((await send("DELETE", exemplarPath("Tactics", START))).status).toBe(
@@ -491,8 +491,84 @@ describe("suites", () => {
 		expect(await errorOf(response)).toMatch(/FEN/);
 	});
 
+	const checksPath = (suite: string, fen: string) =>
+		`${exemplarPath(suite, fen)}/checks`;
+
+	test("POST .../checks adds a check with its moves normalized, and the suite lists it", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		await send("POST", "/api/suites/Tactics/exemplars", { fen: MATE_IN_ONE });
+		const added = await send("POST", checksPath("Tactics", MATE_IN_ONE), {
+			kind: "chosen-move",
+			move: "Ra8",
+			iterations: "deepest-finished",
+		});
+		expect(added.status).toBe(201);
+		const { check } = (await added.json()) as { check: { id: number } };
+		expect(check).toEqual({
+			id: expect.any(Number),
+			kind: "chosen-move",
+			move: "Ra8#",
+			iterations: "deepest-finished",
+		});
+		expect(await (await send("GET", "/api/suites/Tactics")).json()).toEqual({
+			suite: {
+				name: "Tactics",
+				exemplars: [{ fen: MATE_IN_ONE, description: null, checks: [check] }],
+			},
+		});
+	});
+
+	test("an illegal check is a 400, a duplicate a 409, a missing exemplar a 404", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		await send("POST", "/api/suites/Tactics/exemplars", { fen: START });
+		const illegal = await send("POST", checksPath("Tactics", START), {
+			kind: "variation",
+			moves: ["e4", "e4"],
+			iterations: "every",
+		});
+		expect(illegal.status).toBe(400);
+		expect(await errorOf(illegal)).toMatch(/move 2/);
+		const check = { kind: "variation", moves: ["e4"], iterations: "every" };
+		await send("POST", checksPath("Tactics", START), check);
+		const again = await send("POST", checksPath("Tactics", START), check);
+		expect(again.status).toBe(409);
+		const missing = await send("POST", checksPath("Tactics", MATE_IN_ONE), {
+			kind: "chosen-move",
+			move: "Ra8",
+			iterations: "every",
+		});
+		expect(missing.status).toBe(404);
+	});
+
+	test("DELETE .../checks/:id removes the check", async () => {
+		await send("POST", "/api/suites", { name: "Tactics" });
+		await send("POST", "/api/suites/Tactics/exemplars", { fen: START });
+		const added = await send("POST", checksPath("Tactics", START), {
+			kind: "variation",
+			moves: ["e4"],
+			iterations: { depth: 1 },
+		});
+		const { check } = (await added.json()) as { check: { id: number } };
+		const path = `${checksPath("Tactics", START)}/${check.id}`;
+		expect((await send("DELETE", path)).status).toBe(204);
+		expect((await send("DELETE", path)).status).toBe(404);
+		expect(
+			(await send("DELETE", `${checksPath("Tactics", START)}/x`)).status,
+		).toBe(404);
+	});
+
 	test.each([
 		["PUT", "/api/suites", "GET, POST"],
+		[
+			"GET",
+			`/api/suites/T/exemplars/${encodeURIComponent(START)}/checks`,
+			"POST",
+		],
+		[
+			"GET",
+			`/api/suites/T/exemplars/${encodeURIComponent(START)}/checks/1`,
+			"DELETE",
+		],
 		["GET", "/api/suites/Tactics/exemplars", "POST"],
 		["POST", "/api/suites/Tactics", "GET, PATCH, DELETE"],
 		[

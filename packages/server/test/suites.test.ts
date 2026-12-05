@@ -2,9 +2,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type Position, parsePosition } from "@chessalyzer/core";
+import { type Check, type Position, parsePosition } from "@chessalyzer/core";
 import { describe, expect, test } from "vitest";
 import {
+	MAX_CHECKS_PER_EXEMPLAR,
 	MAX_EXEMPLARS_PER_SUITE,
 	MAX_SUITES,
 	openSuiteStore,
@@ -141,8 +142,8 @@ describe("suite store", () => {
 		expect(suites.get("Tactics")).toEqual({
 			name: "Tactics",
 			exemplars: [
-				{ position: AFTER_E4, description: "King's pawn" },
-				{ position: START, description: null },
+				{ position: AFTER_E4, description: "King's pawn", checks: [] },
+				{ position: START, description: null, checks: [] },
 			],
 		});
 	});
@@ -199,11 +200,11 @@ describe("suite store", () => {
 			ok: true,
 		});
 		expect(suites.get("Tactics")?.exemplars).toEqual([
-			{ position: START, description: "Opening" },
+			{ position: START, description: "Opening", checks: [] },
 		]);
 		suites.describeExemplar("Tactics", START, null);
 		expect(suites.get("Tactics")?.exemplars).toEqual([
-			{ position: START, description: null },
+			{ position: START, description: null, checks: [] },
 		]);
 	});
 
@@ -237,7 +238,7 @@ describe("suite store", () => {
 		suites.addExemplar("Endgames", START);
 		expect(suites.removeExemplar("Tactics", START)).toEqual({ ok: true });
 		expect(suites.get("Tactics")?.exemplars).toEqual([
-			{ position: AFTER_E4, description: null },
+			{ position: AFTER_E4, description: null, checks: [] },
 		]);
 		expect(suites.get("Endgames")?.exemplars).toHaveLength(1);
 	});
@@ -263,7 +264,7 @@ describe("suite store", () => {
 			old.close();
 			const suites = openSuiteStore(file);
 			expect(suites.get("Tactics")?.exemplars).toEqual([
-				{ position: START, description: null },
+				{ position: START, description: null, checks: [] },
 			]);
 			suites.describeExemplar("Tactics", START, "Opening");
 			expect(suites.get("Tactics")?.exemplars[0]?.description).toBe("Opening");
@@ -271,5 +272,95 @@ describe("suite store", () => {
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}
+	});
+
+	const E4: Check = { kind: "variation", moves: ["e4"], iterations: "every" };
+	const CHOOSES_E4: Check = {
+		kind: "chosen-move",
+		move: "e4",
+		iterations: { depth: 2 },
+	};
+
+	function withExemplar(): SuiteStore {
+		const suites = store();
+		suites.create("Tactics");
+		suites.addExemplar("Tactics", START);
+		return suites;
+	}
+
+	test("adds checks to an exemplar, kept in the order added, each with its own id", () => {
+		const suites = withExemplar();
+		const first = suites.addCheck("Tactics", START, E4);
+		const second = suites.addCheck("Tactics", START, CHOOSES_E4);
+		if (!first.ok || !second.ok) throw new Error("refused");
+		expect(first.id).not.toBe(second.id);
+		expect(suites.get("Tactics")?.exemplars[0]?.checks).toEqual([
+			{ id: first.id, check: E4 },
+			{ id: second.id, check: CHOOSES_E4 },
+		]);
+	});
+
+	test("refuses a check the exemplar already has, or one for an exemplar that is not there", () => {
+		const suites = withExemplar();
+		suites.addCheck("Tactics", START, E4);
+		expect(suites.addCheck("Tactics", START, { ...E4 })).toEqual({
+			ok: false,
+			reason: "duplicate",
+		});
+		expect(suites.addCheck("Tactics", AFTER_E4, E4)).toEqual({
+			ok: false,
+			reason: "no-exemplar",
+		});
+		expect(suites.addCheck("Nope", START, E4)).toEqual({
+			ok: false,
+			reason: "no-suite",
+		});
+	});
+
+	test(`refuses a check past ${MAX_CHECKS_PER_EXEMPLAR} on one exemplar`, () => {
+		const suites = withExemplar();
+		for (let depth = 0; depth < MAX_CHECKS_PER_EXEMPLAR; depth++) {
+			const added = suites.addCheck("Tactics", START, {
+				...E4,
+				iterations: { depth },
+			});
+			if (!added.ok) throw new Error(`check ${depth} refused`);
+		}
+		expect(suites.addCheck("Tactics", START, CHOOSES_E4)).toEqual({
+			ok: false,
+			reason: "full",
+		});
+	});
+
+	test("removes a check by id, only from its own exemplar", () => {
+		const suites = withExemplar();
+		const added = suites.addCheck("Tactics", START, E4);
+		if (!added.ok) throw new Error("refused");
+		suites.addExemplar("Tactics", AFTER_E4);
+		expect(suites.removeCheck("Tactics", AFTER_E4, added.id)).toEqual({
+			ok: false,
+			reason: "no-check",
+		});
+		expect(suites.removeCheck("Tactics", START, added.id)).toEqual({
+			ok: true,
+		});
+		expect(suites.get("Tactics")?.exemplars[0]?.checks).toEqual([]);
+		expect(suites.removeCheck("Tactics", START, added.id)).toEqual({
+			ok: false,
+			reason: "no-check",
+		});
+	});
+
+	test("removing an exemplar or its suite takes its checks with it", () => {
+		const suites = withExemplar();
+		suites.addCheck("Tactics", START, E4);
+		expect(suites.removeExemplar("Tactics", START)).toEqual({ ok: true });
+		suites.addExemplar("Tactics", START);
+		expect(suites.get("Tactics")?.exemplars[0]?.checks).toEqual([]);
+		suites.addCheck("Tactics", START, E4);
+		expect(suites.remove("Tactics")).toEqual({ ok: true });
+		suites.create("Tactics");
+		suites.addExemplar("Tactics", START);
+		expect(suites.get("Tactics")?.exemplars[0]?.checks).toEqual([]);
 	});
 });

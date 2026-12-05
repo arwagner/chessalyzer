@@ -1,9 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
-import type { Position } from "@chessalyzer/core";
+import { type Check, checkKey, type Position } from "@chessalyzer/core";
 
 // Anyone who can reach the site can write suites for now, so these bound how much junk one visitor can leave.
 export const MAX_SUITES = 100;
 export const MAX_EXEMPLARS_PER_SUITE = 1000;
+export const MAX_CHECKS_PER_EXEMPLAR = 50;
 
 export type SuiteSummary = {
 	readonly name: string;
@@ -14,10 +15,17 @@ export type CreateResult =
 	| { readonly ok: true }
 	| { readonly ok: false; readonly reason: "exists" | "full" };
 
+export type StoredCheck = {
+	readonly id: number;
+	readonly check: Check;
+};
+
 export type Exemplar = {
 	readonly position: Position;
 	/** null when the editor has not given one. */
 	readonly description: string | null;
+	/** In the order they were added. */
+	readonly checks: readonly StoredCheck[];
 };
 
 export type Suite = {
@@ -35,6 +43,13 @@ export type AddResult =
 	| {
 			readonly ok: false;
 			readonly reason: "no-suite" | "duplicate" | "full";
+	  };
+
+export type AddCheckResult =
+	| { readonly ok: true; readonly id: number }
+	| {
+			readonly ok: false;
+			readonly reason: "no-suite" | "no-exemplar" | "duplicate" | "full";
 	  };
 
 /** Where suites are kept. The server is handed one, so tests can give it a throwaway in-memory database. */
@@ -61,10 +76,22 @@ export type SuiteStore = {
 		position: Position,
 		description: string | null,
 	) => ChangeResult<"no-suite" | "no-exemplar">;
+	/** Takes the exemplar's checks with it. */
 	readonly removeExemplar: (
 		suite: string,
 		position: Position,
 	) => ChangeResult<"no-suite" | "no-exemplar">;
+	/** `check` must already be read against the exemplar's position, as core's `parseCheck` does. */
+	readonly addCheck: (
+		suite: string,
+		position: Position,
+		check: Check,
+	) => AddCheckResult;
+	readonly removeCheck: (
+		suite: string,
+		position: Position,
+		id: number,
+	) => ChangeResult<"no-suite" | "no-exemplar" | "no-check">;
 	readonly close: () => void;
 };
 
@@ -79,6 +106,13 @@ const SCHEMA = `
 		fen TEXT NOT NULL,
 		description TEXT,
 		UNIQUE (suite_id, fen)
+	);
+	CREATE TABLE IF NOT EXISTS checks (
+		id INTEGER PRIMARY KEY,
+		exemplar_id INTEGER NOT NULL REFERENCES exemplars (id),
+		-- The check as checkKey writes it: the same for the same check, so UNIQUE refuses duplicates.
+		body TEXT NOT NULL,
+		UNIQUE (exemplar_id, body)
 	);
 `;
 
@@ -111,7 +145,7 @@ export function openSuiteStore(path: string): SuiteStore {
 		"INSERT INTO exemplars (suite_id, fen, description) VALUES (?, ?, ?)",
 	);
 	const listExemplars = db.prepare(
-		"SELECT fen, description FROM exemplars WHERE suite_id = ? ORDER BY id",
+		"SELECT id, fen, description FROM exemplars WHERE suite_id = ? ORDER BY id",
 	);
 	const renameSuite = db.prepare("UPDATE suites SET name = ? WHERE id = ?");
 	const deleteExemplars = db.prepare(
@@ -121,10 +155,57 @@ export function openSuiteStore(path: string): SuiteStore {
 	const updateDescription = db.prepare(
 		"UPDATE exemplars SET description = ? WHERE suite_id = ? AND fen = ?",
 	);
-	const deleteExemplar = db.prepare(
-		"DELETE FROM exemplars WHERE suite_id = ? AND fen = ?",
+	const deleteExemplar = db.prepare("DELETE FROM exemplars WHERE id = ?");
+	const findExemplarId = db.prepare(
+		"SELECT id FROM exemplars WHERE suite_id = ? AND fen = ?",
+	);
+	const listChecks = db.prepare(`
+		SELECT c.id AS id, c.exemplar_id AS exemplarId, c.body AS body
+		FROM checks c JOIN exemplars e ON e.id = c.exemplar_id
+		WHERE e.suite_id = ? ORDER BY c.id
+	`);
+	const countChecks = db.prepare(
+		"SELECT COUNT(*) AS n FROM checks WHERE exemplar_id = ?",
+	);
+	const findCheck = db.prepare(
+		"SELECT 1 FROM checks WHERE exemplar_id = ? AND body = ?",
+	);
+	const insertCheck = db.prepare(
+		"INSERT INTO checks (exemplar_id, body) VALUES (?, ?)",
+	);
+	const deleteCheck = db.prepare(
+		"DELETE FROM checks WHERE exemplar_id = ? AND id = ?",
+	);
+	const deleteExemplarChecks = db.prepare(
+		"DELETE FROM checks WHERE exemplar_id = ?",
+	);
+	const deleteSuiteChecks = db.prepare(
+		"DELETE FROM checks WHERE exemplar_id IN (SELECT id FROM exemplars WHERE suite_id = ?)",
 	);
 	const suiteId = (name: string) => findSuite.get(name)?.id;
+	/** The suite's id and the exemplar's, or why there is no such exemplar. */
+	const exemplarId = (
+		suite: string,
+		position: Position,
+	):
+		| { ok: true; id: number }
+		| { ok: false; reason: "no-suite" | "no-exemplar" } => {
+		const id = suiteId(suite);
+		if (id === undefined) return refuse("no-suite");
+		const exemplar = findExemplarId.get(id, position)?.id;
+		if (exemplar === undefined) return refuse("no-exemplar");
+		return { ok: true, id: Number(exemplar) };
+	};
+	function transaction(work: () => void): void {
+		db.exec("BEGIN");
+		try {
+			work();
+			db.exec("COMMIT");
+		} catch (error) {
+			db.exec("ROLLBACK");
+			throw error;
+		}
+	}
 
 	// One server process is the only writer, and node:sqlite is synchronous, so a check followed by its write
 	// cannot interleave with another request's.
@@ -143,12 +224,23 @@ export function openSuiteStore(path: string): SuiteStore {
 		get(name) {
 			const id = suiteId(name);
 			if (id === undefined) return undefined;
+			const checks = new Map<number, StoredCheck[]>();
+			for (const row of listChecks.all(id)) {
+				const exemplar = Number(row.exemplarId);
+				const stored = {
+					id: Number(row.id),
+					// Written by checkKey from a check that was already read, so it needs no checking again.
+					check: JSON.parse(String(row.body)) as Check,
+				};
+				checks.set(exemplar, [...(checks.get(exemplar) ?? []), stored]);
+			}
 			return {
 				name,
 				exemplars: listExemplars.all(id).map((row) => ({
 					position: String(row.fen) as Position,
 					description:
 						row.description === null ? null : String(row.description),
+					checks: checks.get(Number(row.id)) ?? [],
 				})),
 			};
 		},
@@ -163,15 +255,11 @@ export function openSuiteStore(path: string): SuiteStore {
 		remove(name) {
 			const id = suiteId(name);
 			if (id === undefined) return refuse("no-suite");
-			db.exec("BEGIN");
-			try {
+			transaction(() => {
+				deleteSuiteChecks.run(id);
 				deleteExemplars.run(id);
 				deleteSuite.run(id);
-				db.exec("COMMIT");
-			} catch (error) {
-				db.exec("ROLLBACK");
-				throw error;
-			}
+			});
 			return { ok: true };
 		},
 		describeExemplar(suite, position, description) {
@@ -181,10 +269,32 @@ export function openSuiteStore(path: string): SuiteStore {
 			return changes === 0 ? refuse("no-exemplar") : { ok: true };
 		},
 		removeExemplar(suite, position) {
-			const id = suiteId(suite);
-			if (id === undefined) return refuse("no-suite");
-			const { changes } = deleteExemplar.run(id, position);
-			return changes === 0 ? refuse("no-exemplar") : { ok: true };
+			const exemplar = exemplarId(suite, position);
+			if (!exemplar.ok) return exemplar;
+			transaction(() => {
+				deleteExemplarChecks.run(exemplar.id);
+				deleteExemplar.run(exemplar.id);
+			});
+			return { ok: true };
+		},
+		addCheck(suite, position, check) {
+			const exemplar = exemplarId(suite, position);
+			if (!exemplar.ok) return exemplar;
+			const body = checkKey(check);
+			if (findCheck.get(exemplar.id, body) !== undefined) {
+				return refuse("duplicate");
+			}
+			if (Number(countChecks.get(exemplar.id)?.n) >= MAX_CHECKS_PER_EXEMPLAR) {
+				return refuse("full");
+			}
+			const { lastInsertRowid } = insertCheck.run(exemplar.id, body);
+			return { ok: true, id: Number(lastInsertRowid) };
+		},
+		removeCheck(suite, position, id) {
+			const exemplar = exemplarId(suite, position);
+			if (!exemplar.ok) return exemplar;
+			const { changes } = deleteCheck.run(exemplar.id, id);
+			return changes === 0 ? refuse("no-check") : { ok: true };
 		},
 		addExemplar(suite, position, description = null) {
 			const id = suiteId(suite);

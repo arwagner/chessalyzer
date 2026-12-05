@@ -9,6 +9,7 @@ import {
 	type Clock,
 	analyze as coreAnalyze,
 	type Position,
+	parseCheck,
 	parsePosition,
 } from "@chessalyzer/core";
 import {
@@ -18,8 +19,10 @@ import {
 	parseSuiteBody,
 } from "./request.ts";
 import {
+	MAX_CHECKS_PER_EXEMPLAR,
 	MAX_EXEMPLARS_PER_SUITE,
 	MAX_SUITES,
+	type StoredCheck,
 	type SuiteStore,
 } from "./suites.ts";
 
@@ -49,7 +52,9 @@ const SUITES_PATH = "/api/suites";
 const SUITE_PATH = /^\/api\/suites\/([^/]+)$/;
 const EXEMPLARS_PATH = /^\/api\/suites\/([^/]+)\/exemplars$/;
 // The position is URL-encoded into one segment: a FEN's slashes become %2F.
-const EXEMPLAR_PATH = /^\/api\/suites\/([^/]+)\/exemplars\/([^/]+)$/;
+// Then optionally /checks, or /checks/:id.
+const EXEMPLAR_PATH =
+	/^\/api\/suites\/([^/]+)\/exemplars\/([^/]+)(\/checks(?:\/([^/]+))?)?$/;
 
 export function createServer(deps: ServerDeps): Server {
 	return createHttpServer((req, res) => {
@@ -123,26 +128,32 @@ async function handle(
 	}
 	const exemplar = EXEMPLAR_PATH.exec(pathname);
 	if (exemplar !== null) {
-		if (!allowed(req, res, ["PATCH", "DELETE"])) return;
-		const name = segment(exemplar[1], res);
+		const [, suiteSegment, fenSegment, checks, checkSegment] = exemplar;
+		const methods =
+			checks === undefined
+				? ["PATCH", "DELETE"]
+				: checkSegment === undefined
+					? ["POST"]
+					: ["DELETE"];
+		if (!allowed(req, res, methods)) return;
+		const name = segment(suiteSegment, res);
 		if (name === undefined) return;
-		const fen = segment(exemplar[2], res);
+		const fen = segment(fenSegment, res);
 		if (fen === undefined) return;
-		const position = parsePosition(fen);
-		if (!position.ok) {
-			sendJson(res, 400, { error: position.error });
+		const parsed = parsePosition(fen);
+		if (!parsed.ok) {
+			sendJson(res, 400, { error: parsed.error });
 			return;
 		}
-		if (req.method === "PATCH") {
-			await handleDescribeExemplar(
-				req,
-				res,
-				deps.suites,
-				name,
-				position.position,
-			);
+		const { position } = parsed;
+		if (checks !== undefined && checkSegment === undefined) {
+			await handleAddCheck(req, res, deps.suites, name, position);
+		} else if (checkSegment !== undefined) {
+			handleRemoveCheck(res, deps.suites, name, position, checkSegment);
+		} else if (req.method === "PATCH") {
+			await handleDescribeExemplar(req, res, deps.suites, name, position);
 		} else {
-			handleRemoveExemplar(res, deps.suites, name, position.position);
+			handleRemoveExemplar(res, deps.suites, name, position);
 		}
 		return;
 	}
@@ -209,9 +220,10 @@ function handleGetSuite(
 	sendJson(res, 200, {
 		suite: {
 			name: suite.name,
-			exemplars: suite.exemplars.map(({ position, description }) => ({
+			exemplars: suite.exemplars.map(({ position, description, checks }) => ({
 				fen: position,
 				description,
+				checks: checks.map(checkJson),
 			})),
 		},
 	});
@@ -308,6 +320,64 @@ function handleRemoveExemplar(
 	const removed = suites.removeExemplar(suite, position);
 	if (removed.ok) sendEmpty(res);
 	else sendMissing(res, suite, removed.reason);
+}
+
+/** A stored check as the API writes it: the check's own fields, and its id. */
+function checkJson({ id, check }: StoredCheck): unknown {
+	return { id, ...check };
+}
+
+async function handleAddCheck(
+	req: IncomingMessage,
+	res: ServerResponse,
+	suites: SuiteStore,
+	suite: string,
+	position: Position,
+): Promise<void> {
+	let body: unknown;
+	try {
+		body = JSON.parse(await readBody(req));
+	} catch {
+		sendJson(res, 400, { error: "request body is not valid JSON" });
+		return;
+	}
+	const read = parseCheck(position, body);
+	if (!read.ok) {
+		sendJson(res, 400, { error: read.error });
+		return;
+	}
+	const added = suites.addCheck(suite, position, read.check);
+	if (added.ok) {
+		sendJson(res, 201, {
+			check: checkJson({ id: added.id, check: read.check }),
+		});
+	} else if (added.reason === "duplicate") {
+		sendJson(res, 409, { error: "the exemplar already has that check" });
+	} else if (added.reason === "full") {
+		sendJson(res, 400, {
+			error: `an exemplar can have at most ${MAX_CHECKS_PER_EXEMPLAR} checks`,
+		});
+	} else {
+		sendMissing(res, suite, added.reason);
+	}
+}
+
+function handleRemoveCheck(
+	res: ServerResponse,
+	suites: SuiteStore,
+	suite: string,
+	position: Position,
+	idSegment: string,
+): void {
+	const id = /^\d+$/.test(idSegment) ? Number(idSegment) : undefined;
+	const removed =
+		id === undefined
+			? ({ ok: false, reason: "no-check" } as const)
+			: suites.removeCheck(suite, position, id);
+	if (removed.ok) sendEmpty(res);
+	else if (removed.reason === "no-check") {
+		sendJson(res, 404, { error: `the exemplar has no check ${idSegment}` });
+	} else sendMissing(res, suite, removed.reason);
 }
 
 function sendMissing(

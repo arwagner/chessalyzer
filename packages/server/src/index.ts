@@ -13,9 +13,11 @@ export {
 } from "./server.ts";
 export {
 	type Exemplar,
+	MAX_CHECKS_PER_EXEMPLAR,
 	MAX_EXEMPLARS_PER_SUITE,
 	MAX_SUITES,
 	openSuiteStore,
+	type StoredCheck,
 	type Suite,
 	type SuiteStore,
 	type SuiteSummary,
