@@ -257,6 +257,90 @@ describe("writing checks", () => {
 		expect(await screen.findByText("chooses Ra8")).toBeTruthy();
 	});
 
+	test("Add evaluation bound takes a bound and centipawns, and no moves to bound the root", async () => {
+		const suites = tactics();
+		site(suites);
+		await loaded();
+
+		fireEvent.click(button("Add evaluation bound"));
+		expect(button("Done")).toHaveProperty("disabled", true);
+		fireEvent.change(screen.getByLabelText("Bound"), {
+			target: { value: "at-most" },
+		});
+		fireEvent.change(screen.getByLabelText("Centipawns"), {
+			target: { value: "-50" },
+		});
+		fireEvent.click(button("Done"));
+
+		expect(await screen.findByText("evaluation at most -50")).toBeTruthy();
+		expect(suites.get("Tactics")?.[0]?.checks).toEqual([
+			{
+				id: expect.any(Number),
+				kind: "evaluation",
+				moves: [],
+				bound: "at-most",
+				centipawns: -50,
+			},
+		]);
+	});
+
+	test("an evaluation bound needs whole centipawns", async () => {
+		site(tactics());
+		await loaded();
+
+		fireEvent.click(button("Add evaluation bound"));
+		fireEvent.change(screen.getByLabelText("Centipawns"), {
+			target: { value: "1.5" },
+		});
+
+		expect(button("Done")).toHaveProperty("disabled", true);
+	});
+
+	test("Add mate takes the moves to the node and the side that mates", async () => {
+		const suites = tactics();
+		site(suites);
+		await loaded();
+
+		fireEvent.click(button("Add mate"));
+		move("a1", "a8");
+		fireEvent.change(screen.getByLabelText("Side"), {
+			target: { value: "b" },
+		});
+		fireEvent.click(button("Done"));
+
+		expect(await screen.findByText("after Ra8, mate for Black")).toBeTruthy();
+		expect(suites.get("Tactics")?.[0]?.checks).toEqual([
+			{ id: expect.any(Number), kind: "mate", moves: ["Ra8"], side: "b" },
+		]);
+	});
+
+	test("Edit opens an evaluation bound with its moves, bound and centipawns", async () => {
+		const suites = tactics([
+			{
+				id: 1,
+				kind: "evaluation",
+				moves: ["Ra8"],
+				bound: "at-least",
+				centipawns: 400,
+			},
+		]);
+		site(suites);
+		await loaded();
+
+		fireEvent.click(button("Edit check: after Ra8, evaluation at least +400"));
+		expect(screen.getByLabelText("Line").textContent).toBe("Ra8");
+		expect(screen.getByLabelText("Bound")).toHaveProperty("value", "at-least");
+		expect(screen.getByLabelText("Centipawns")).toHaveProperty("value", "400");
+		fireEvent.change(screen.getByLabelText("Centipawns"), {
+			target: { value: "300" },
+		});
+		fireEvent.click(button("Done"));
+
+		expect(
+			await screen.findByText("after Ra8, evaluation at least +300"),
+		).toBeTruthy();
+	});
+
 	test("Back undoes the last move, Reset clears the line, and an empty line cannot be done", async () => {
 		site(tactics());
 		await loaded();

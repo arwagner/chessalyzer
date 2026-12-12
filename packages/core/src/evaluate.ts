@@ -1,4 +1,4 @@
-import { type Position, sideToMove, status } from "./position.ts";
+import { type Position, type Side, sideToMove, status } from "./position.ts";
 
 /** Centipawns. The king has no material value: both sides always have exactly one. */
 export const PIECE_VALUES = {
@@ -16,6 +16,22 @@ export const PIECE_VALUES = {
  * ply of the mate, every mate still ranks above any material.
  */
 export const MATE_EVALUATION = 100_000;
+
+/**
+ * Halfway to the mate evaluation: beyond any material total, and short of any mate evaluation however far an
+ * engine has adjusted it by ply. So an evaluation past it is a mate evaluation.
+ */
+const MATE_THRESHOLD = MATE_EVALUATION / 2;
+
+/** The largest magnitude a centipawn bound may have, so a bound never reaches into mate evaluations. */
+export const MAX_BOUND = MATE_THRESHOLD - 1;
+
+/** The side the evaluation says has mated or will mate, or null when it is not a mate evaluation. */
+export function mateFor(evaluation: number): Side | null {
+	if (evaluation > MATE_THRESHOLD) return "w";
+	if (evaluation < -MATE_THRESHOLD) return "b";
+	return null;
+}
 
 /**
  * Stands in for infinity in alpha/beta windows. `Infinity` serialises to `null` in JSON, which would

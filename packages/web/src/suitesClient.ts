@@ -209,7 +209,10 @@ function isStoredCheck(value: unknown): value is StoredCheck {
 	const record = asRecord(value);
 	return (
 		typeof record?.id === "number" &&
-		(record.kind === "variation" || record.kind === "chosen-move")
+		(record.kind === "variation" ||
+			record.kind === "chosen-move" ||
+			record.kind === "evaluation" ||
+			record.kind === "mate")
 	);
 }
 

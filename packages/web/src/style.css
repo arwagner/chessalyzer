@@ -253,8 +253,8 @@ button.square[data-target]:has(.piece) { background-image: radial-gradient(circl
 .check-form-actions .run { flex: 1; }
 .check-actions { display: flex; gap: .9rem; flex: none; }
 .check-list li.editing { background: #edf2dd; margin-inline: -1.4rem; padding-inline: 1.4rem; }
-.add-checks { display: flex; gap: .6rem; padding: .9rem 1.4rem 1.2rem; border-top: 1px solid var(--line); }
-.add-checks .secondary { flex: 1; }
+.add-checks { display: flex; flex-wrap: wrap; gap: .6rem; padding: .9rem 1.4rem 1.2rem; border-top: 1px solid var(--line); }
+.add-checks .secondary { flex: 1 1 40%; }
 .add-checks .secondary:disabled { cursor: not-allowed; }
 .square[data-lifted] .piece { opacity: .3; }
 

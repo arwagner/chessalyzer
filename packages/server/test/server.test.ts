@@ -512,6 +512,49 @@ describe("suites", () => {
 		});
 	});
 
+	test("evaluation and mate checks are kept with their moves read, and an empty list names the root", async () => {
+		await tactics();
+		const path = "/api/suites/Tactics/exemplars/1/checks";
+		const bound = await send("POST", path, {
+			kind: "evaluation",
+			moves: [],
+			bound: "at-least",
+			centipawns: 400,
+		});
+		expect(bound.status).toBe(201);
+		expect(await bound.json()).toEqual({
+			check: {
+				id: expect.any(Number),
+				kind: "evaluation",
+				moves: [],
+				bound: "at-least",
+				centipawns: 400,
+			},
+		});
+		const mate = await send("POST", path, {
+			kind: "mate",
+			moves: ["e4"],
+			side: "w",
+		});
+		expect(mate.status).toBe(201);
+		const listed = (await (
+			await send("GET", "/api/suites/Tactics")
+		).json()) as {
+			suite: { exemplars: { checks: unknown[] }[] };
+		};
+		expect(listed.suite.exemplars[0]?.checks).toEqual([
+			expect.objectContaining({ kind: "evaluation", centipawns: 400 }),
+			expect.objectContaining({ kind: "mate", moves: ["e4"], side: "w" }),
+		]);
+		const far = await send("POST", path, {
+			kind: "evaluation",
+			moves: [],
+			bound: "at-least",
+			centipawns: 50_000,
+		});
+		expect(far.status).toBe(400);
+	});
+
 	test("an illegal check is a 400, a duplicate a 409, a missing exemplar a 404", async () => {
 		await tactics();
 		const path = "/api/suites/Tactics/exemplars/1/checks";

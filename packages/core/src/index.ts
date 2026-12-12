@@ -18,6 +18,7 @@ export {
 	type Stepper,
 } from "./analyze.ts";
 export {
+	type Bound,
 	type Check,
 	type CheckResult,
 	checkKey,
@@ -43,6 +44,8 @@ export {
 export {
 	EVALUATION_BOUND,
 	MATE_EVALUATION,
+	MAX_BOUND,
+	mateFor,
 	PIECE_VALUES,
 	staticEvaluation,
 	staticEvaluationAtPly,

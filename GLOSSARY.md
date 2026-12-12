@@ -188,10 +188,14 @@ _Avoid_: note, name, label, comment
 
 **Check**:
 One thing an exemplar requires an engine's analysis of its position to contain or choose. For example, that
-the analysis includes the variation Bxf7 Kxf7 d4, that it chooses the move Bxf7, or that it asserts the
-bishop on f3 is bad in a given position. A variation counts as included only if none of its nodes was
-pruned; it may continue past the moves the check names. Checks only say what must be there, never what must
-not. A check looks at the analysis as its last iteration left it.
+the analysis includes the variation Bxf7 Kxf7 d4, that it chooses the move Bxf7, that the evaluation after
+Bxf7 Kxf7 d4 is at least +300 or at most -100, that the evaluation after Bxf7 Kxf7 Qh5 is a mate evaluation
+for White, or that it asserts the bishop on f3 is bad in a given position. A variation counts as included
+only if none of its nodes was pruned; it may continue past the moves the check names. A check about a node's
+evaluation fails if that node has no evaluation; it takes the evaluation at face value, even where the engine
+only established a bound; a mate evaluation for White is at least any number, and one for Black at most any
+number; and a mate evaluation check ignores how many plies away the mate is. Checks only say what must be
+there, never what must not. A check looks at the analysis as its last iteration left it.
 _Avoid_: test, expectation, criterion
 
 **Suite**:

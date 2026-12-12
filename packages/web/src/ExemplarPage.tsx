@@ -1,9 +1,11 @@
 import {
+	type Bound,
 	boardMoves,
 	type Check,
 	type Position,
 	parsePosition,
 	readMove,
+	type Side,
 } from "@chessalyzer/core";
 import { useEffect, useRef, useState } from "react";
 import { BoardSquares } from "./Board.tsx";
@@ -102,14 +104,83 @@ type CheckDraft = {
 	readonly id: number | null;
 	readonly kind: Kind;
 	readonly line: readonly string[];
+	// Only an evaluation check uses these two, and only a mate check `side`; the others keep the defaults.
+	readonly bound: Bound;
+	/** As typed, so a half-typed number such as "-" can stand until it is finished. */
+	readonly centipawns: string;
+	readonly side: Side;
 };
 
-function draftOf(stored: StoredCheck): CheckDraft {
+function newDraft(kind: Kind): CheckDraft {
 	return {
-		id: stored.id,
-		kind: stored.kind,
-		line: stored.kind === "variation" ? stored.moves : [stored.move],
+		id: null,
+		kind,
+		line: [],
+		bound: "at-least",
+		centipawns: "",
+		side: "w",
 	};
+}
+
+function draftOf(stored: StoredCheck): CheckDraft {
+	const draft = { ...newDraft(stored.kind), id: stored.id };
+	switch (stored.kind) {
+		case "variation":
+			return { ...draft, line: stored.moves };
+		case "chosen-move":
+			return { ...draft, line: [stored.move] };
+		case "evaluation":
+			return {
+				...draft,
+				line: stored.moves,
+				bound: stored.bound,
+				centipawns: String(stored.centipawns),
+			};
+		case "mate":
+			return { ...draft, line: stored.moves, side: stored.side };
+	}
+}
+
+const ADD_LABELS: Record<Kind, string> = {
+	variation: "Add variation",
+	"chosen-move": "Add chosen move",
+	evaluation: "Add evaluation bound",
+	mate: "Add mate",
+};
+
+const NEW_HEADINGS: Record<Kind, string> = {
+	variation: "New variation",
+	"chosen-move": "New chosen move",
+	evaluation: "New evaluation bound",
+	mate: "New mate",
+};
+
+const LINE_LABELS: Record<Kind, string> = {
+	variation: "Play the variation on the board",
+	"chosen-move": "Play the move on the board",
+	evaluation: "Play the moves to the node on the board, or none for the root",
+	mate: "Play the moves to the node on the board, or none for the root",
+};
+
+/** The check the draft says, or null while it is not yet one that can be sent. */
+function checkOf(draft: CheckDraft): Check | null {
+	const { kind, line } = draft;
+	switch (kind) {
+		case "variation":
+			return line.length === 0 ? null : { kind, moves: line };
+		case "chosen-move": {
+			const [move] = line;
+			return move === undefined ? null : { kind, move };
+		}
+		case "evaluation": {
+			// The server says if it is out of range; here only whether it is a whole number at all.
+			if (!/^[+-]?\d+$/.test(draft.centipawns.trim())) return null;
+			const centipawns = Number(draft.centipawns);
+			return { kind, moves: line, bound: draft.bound, centipawns };
+		}
+		case "mate":
+			return { kind, moves: line, side: draft.side };
+	}
 }
 
 function ExemplarView({
@@ -301,21 +372,17 @@ function ExemplarView({
 							</ul>
 						)}
 						<div className="add-checks">
-							{(["variation", "chosen-move"] as const).map((kind) => (
+							{(
+								["variation", "chosen-move", "evaluation", "mate"] as const
+							).map((kind) => (
 								<button
 									key={kind}
 									className="secondary"
 									type="button"
 									disabled={!canWriteChecks}
-									onClick={() =>
-										start({
-											id: null,
-											kind,
-											line: [],
-										})
-									}
+									onClick={() => start(newDraft(kind))}
 								>
-									{kind === "variation" ? "Add variation" : "Add chosen move"}
+									{ADD_LABELS[kind]}
 								</button>
 							))}
 						</div>
@@ -438,20 +505,11 @@ function CheckForm({
 	readonly onCancel: () => void;
 }) {
 	const { kind, line } = draft;
-	const ready = !busy && line.length > 0;
-	const heading =
-		draft.id !== null
-			? "Edit check"
-			: kind === "variation"
-				? "New variation"
-				: "New chosen move";
+	const check = checkOf(draft);
+	const heading = draft.id !== null ? "Edit check" : NEW_HEADINGS[kind];
 
 	function done(): void {
-		const [first = ""] = line;
-		onDone(
-			kind === "variation" ? { kind, moves: line } : { kind, move: first },
-			draft.id,
-		);
+		if (check !== null) onDone(check, draft.id);
 	}
 
 	return (
@@ -461,11 +519,7 @@ function CheckForm({
 			</div>
 			<div className="check-form">
 				<div className="field">
-					<span className="label">
-						{kind === "variation"
-							? "Play the variation on the board"
-							: "Play the move on the board"}
-					</span>
+					<span className="label">{LINE_LABELS[kind]}</span>
 					<output className="line" aria-label="Line">
 						{line.join(" ")}
 					</output>
@@ -488,11 +542,55 @@ function CheckForm({
 						</button>
 					</div>
 				</div>
+				{kind === "evaluation" && (
+					<div className="field-pair">
+						<div className="field">
+							<label htmlFor="check-bound">Bound</label>
+							<select
+								id="check-bound"
+								value={draft.bound}
+								onChange={(e) =>
+									onChange({ ...draft, bound: e.target.value as Bound })
+								}
+							>
+								<option value="at-least">At least</option>
+								<option value="at-most">At most</option>
+							</select>
+						</div>
+						<div className="field">
+							<label htmlFor="check-centipawns">Centipawns</label>
+							<input
+								id="check-centipawns"
+								inputMode="numeric"
+								placeholder="+400"
+								value={draft.centipawns}
+								onChange={(e) =>
+									onChange({ ...draft, centipawns: e.target.value })
+								}
+							/>
+						</div>
+					</div>
+				)}
+				{kind === "mate" && (
+					<div className="field">
+						<label htmlFor="check-side">Side</label>
+						<select
+							id="check-side"
+							value={draft.side}
+							onChange={(e) =>
+								onChange({ ...draft, side: e.target.value as Side })
+							}
+						>
+							<option value="w">White mates</option>
+							<option value="b">Black mates</option>
+						</select>
+					</div>
+				)}
 				<div className="check-form-actions">
 					<button
 						className="run"
 						type="button"
-						disabled={!ready}
+						disabled={busy || check === null}
 						onClick={done}
 					>
 						Done
