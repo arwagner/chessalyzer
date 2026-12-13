@@ -89,9 +89,12 @@ export function BoardSquares({
 	fen,
 	play,
 	onPiecePointerDown,
+	highlights,
 }: {
 	readonly fen: string;
 	readonly play?: BoardPlay;
+	/** Squares to mark, each with a short label, such as the pattern variable that stands for it. */
+	readonly highlights?: ReadonlyMap<string, string>;
 	/** Makes the pieces draggable, for a board the editor sets up by hand. */
 	readonly onPiecePointerDown?: (
 		square: string,
@@ -183,11 +186,18 @@ export function BoardSquares({
 					const name = squareName(row, col);
 					const className =
 						(row + col) % 2 === 0 ? "square light" : "square dark";
+					const mark = highlights?.get(name);
 					const contents = (
 						<>
 							{piece && <ChessPiece piece={piece} />}
+							{mark !== undefined && (
+								<span className="square-mark" aria-hidden="true">
+									{mark}
+								</span>
+							)}
 							<span className="sr-only">
 								{piece ? `${name} ${glyph(piece)}` : name}
+								{mark !== undefined && `, marked ${mark}`}
 							</span>
 						</>
 					);
@@ -201,13 +211,14 @@ export function BoardSquares({
 							key={name}
 							title={name}
 							data-square={name}
+							data-highlight={mark === undefined ? undefined : "true"}
 							onPointerDown={
 								piece && onPiecePointerDown
 									? (event) => onPiecePointerDown(name, piece, event)
 									: undefined
 							}
 						>
-							{piece && contents}
+							{(piece || mark !== undefined) && contents}
 						</div>
 					) : (
 						<button
@@ -215,6 +226,7 @@ export function BoardSquares({
 							className={className}
 							key={name}
 							data-square={name}
+							data-highlight={mark === undefined ? undefined : "true"}
 							aria-pressed={name === selected}
 							data-target={targets.has(name) ? "true" : undefined}
 							data-lifted={dragging?.from === name ? "true" : undefined}

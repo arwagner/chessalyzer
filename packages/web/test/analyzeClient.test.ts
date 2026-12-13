@@ -8,6 +8,8 @@ const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const parsedStart = parsePosition(START);
 if (!parsedStart.ok) throw new Error(parsedStart.error);
 
+const EMPTY = { rules: [], patterns: [], knowledgeSources: [] };
+
 const ANALYSIS: Analysis = {
 	root: {
 		id: 0,
@@ -17,6 +19,10 @@ const ANALYSIS: Analysis = {
 		evaluation: null,
 		pruned: false,
 		children: [],
+		assertions: [],
+		plans: [],
+		following: null,
+		knowledgeSources: [],
 	},
 	iterations: [{ node: 0, rule: null, changes: [] }],
 	finished: true,
@@ -70,16 +76,16 @@ describe("requestAnalysis request", () => {
 
 describe("requestAnalysis response", () => {
 	test("a 200 is parsed to the analysis", async () => {
-		const { fetchFn } = stubFetch(json(200, { ...ANALYSIS, components: [] }));
+		const { fetchFn } = stubFetch(json(200, { ...ANALYSIS, engine: EMPTY }));
 		const outcome = await requestAnalysis(
 			{ fen: START, engine: "minimax", budgetMs: 100 },
 			fetchFn,
 		);
 
-		expect(outcome).toEqual({ ok: true, analysis: ANALYSIS, components: [] });
+		expect(outcome).toEqual({ ok: true, analysis: ANALYSIS, engine: EMPTY });
 	});
 
-	test("a 200 without the components is a server error", async () => {
+	test("a 200 without the engine is a server error", async () => {
 		const { fetchFn } = stubFetch(json(200, ANALYSIS));
 		const outcome = await requestAnalysis(
 			{ fen: START, engine: "minimax", budgetMs: 100 },

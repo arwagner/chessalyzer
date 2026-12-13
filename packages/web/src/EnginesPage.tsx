@@ -18,12 +18,12 @@ export function confirmEngineDeletion(
 	return confirm(
 		componentCount === 0
 			? `Delete ${name}?`
-			: `Delete ${name} and its ${rulesText(componentCount)}?`,
+			: `Delete ${name} and its ${componentsText(componentCount)}?`,
 	);
 }
 
-export function rulesText(count: number): string {
-	return `${count} ${count === 1 ? "rule" : "rules"}`;
+export function componentsText(count: number): string {
+	return `${count} ${count === 1 ? "component" : "components"}`;
 }
 
 export type EnginesPageProps = {
@@ -103,7 +103,7 @@ export function EnginesPage({ fetchFn, confirm }: EnginesPageProps) {
 									<span className="suite-summary">
 										<Link href={engineHref(engine.name)}>{engine.name}</Link>
 										<span className="muted">
-											{rulesText(engine.componentCount)}
+											{componentsText(engine.componentCount)}
 										</span>
 									</span>
 									<button

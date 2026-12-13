@@ -203,15 +203,22 @@ export function EditorControls({
 export function BoardEditor({
 	fen,
 	onChange,
+	highlights,
 }: {
 	readonly fen: string;
 	readonly onChange: (fen: string) => void;
+	/** Squares to mark, as `BoardSquares` takes them. */
+	readonly highlights?: ReadonlyMap<string, string>;
 }) {
 	const drag = useBoardDrag(fen, onChange);
 	return (
 		<div className="board-editor">
 			<div ref={drag.boardRef}>
-				<BoardSquares fen={fen} onPiecePointerDown={drag.onPiecePointerDown} />
+				<BoardSquares
+					fen={fen}
+					onPiecePointerDown={drag.onPiecePointerDown}
+					highlights={highlights}
+				/>
 			</div>
 			<EditorControls
 				fen={fen}

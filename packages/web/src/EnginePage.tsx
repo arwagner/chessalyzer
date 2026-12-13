@@ -1,29 +1,22 @@
 import {
 	type AnalysisAction,
-	type Component,
+	CLAIMS,
 	type Engine,
-	MAX_COMPONENTS,
 	MAX_DEPTH_SETTING,
 	MAX_PARTS_PER_RULE,
+	MAX_RULES,
 	type Prerequisite,
+	type Rule,
 } from "@chessalyzer/core";
-import {
-	type DragEvent,
-	useCallback,
-	useEffect,
-	useRef,
-	useState,
-} from "react";
+import { type DragEvent, useCallback, useEffect, useState } from "react";
+import { KnowledgeSourcesPanel, PatternsPanel } from "./EngineParts.tsx";
 import { confirmEngineDeletion } from "./EnginesPage.tsx";
-import {
-	deleteEngine,
-	editEngine,
-	getEngine,
-	type NamedEngine,
-} from "./enginesClient.ts";
+import { componentCount } from "./engineEdit.ts";
+import { deleteEngine, getEngine, type NamedEngine } from "./enginesClient.ts";
 import type { FetchFn } from "./http.ts";
 import { InlineEdit } from "./InlineEdit.tsx";
 import { Link, useNavigation } from "./navigation.tsx";
+import { CLAIM_LABELS } from "./patternText.ts";
 import { ENGINES_HREF, engineHref } from "./routes.ts";
 import {
 	ACTION_CHOICES,
@@ -35,6 +28,7 @@ import {
 	type PrerequisiteKind,
 	prerequisiteText,
 	ruleText,
+	runnableSources,
 } from "./ruleText.ts";
 import {
 	type LoadedExemplar,
@@ -42,6 +36,7 @@ import {
 	StepThrough,
 } from "./StepThrough.tsx";
 import { SuiteRun } from "./SuiteRun.tsx";
+import { useAutosavedEngine } from "./useAutosavedEngine.ts";
 
 export type EnginePageProps = {
 	readonly name: string;
@@ -97,7 +92,7 @@ export function EnginePage({ name, fetchFn, confirm }: EnginePageProps) {
 	);
 }
 
-const RULE: Component = {
+const RULE: Rule = {
 	kind: "rule",
 	prerequisites: [{ kind: "is-root" }],
 	actions: [{ kind: "expand" }],
@@ -120,7 +115,8 @@ function EngineView({
 	const [editing, setEditing] = useState<number | null>(null);
 	// The rule being dragged to a new place.
 	const [dragging, setDragging] = useState<number | null>(null);
-	const engine = useAutosavedEngine(initial, fetchFn);
+	const saved = useAutosavedEngine(initial, fetchFn);
+	const engine = saved.engine;
 	const [stepping, setStepping] = useState(false);
 	const [marks, setMarks] = useState<RuleMarks>({ last: null, next: null });
 	const [running, setRunning] = useState(false);
@@ -134,7 +130,7 @@ function EngineView({
 
 	async function rename(to: string | null): Promise<string | null> {
 		if (to === null) return null;
-		const renamed = await engine.rename(to);
+		const renamed = await saved.rename(to);
 		if (!renamed.ok) return renamed.message;
 		setName(renamed.value.name);
 		navigation.push(engineHref(renamed.value.name));
@@ -142,7 +138,7 @@ function EngineView({
 	}
 
 	async function remove(): Promise<void> {
-		if (!confirmEngineDeletion(name, engine.components.length, confirm)) {
+		if (!confirmEngineDeletion(name, componentCount(engine), confirm)) {
 			return;
 		}
 		setBusy(true);
@@ -153,17 +149,18 @@ function EngineView({
 	}
 
 	const change = (next: Engine) => {
-		if (!locked) engine.edit(next);
+		if (!locked) saved.edit(next);
 	};
-	const replace = (i: number, rule: Component) =>
-		change(engine.components.map((r, j) => (j === i ? rule : r)));
+	const setRules = (rules: readonly Rule[]) => change({ ...engine, rules });
+	const replace = (i: number, rule: Rule) =>
+		setRules(engine.rules.map((r, j) => (j === i ? rule : r)));
 
 	function move(from: number, to: number): void {
-		const rule = engine.components[from];
-		if (rule === undefined || to < 0 || to >= engine.components.length) return;
-		const next = engine.components.filter((_, j) => j !== from);
+		const rule = engine.rules[from];
+		if (rule === undefined || to < 0 || to >= engine.rules.length) return;
+		const next = engine.rules.filter((_, j) => j !== from);
 		next.splice(to, 0, rule);
-		change(next);
+		setRules(next);
 		setEditing(null);
 	}
 
@@ -209,7 +206,7 @@ function EngineView({
 				<div className="panel-heading">
 					<h2 id="rules-heading">Rules</h2>
 					<p className="muted engine-status" role="status">
-						{engine.status}
+						{saved.status}
 					</p>
 				</div>
 				<p className="panel-body muted engine-help">
@@ -220,11 +217,11 @@ function EngineView({
 							? " The rules are held still while you step through."
 							: " The rules are held still while the engine runs on suites.")}
 				</p>
-				{engine.components.length === 0 ? (
+				{engine.rules.length === 0 ? (
 					<p className="panel-body muted">No rules yet.</p>
 				) : (
 					<ol className="rule-list" aria-label="Rules">
-						{engine.components.map((rule, i) => (
+						{engine.rules.map((rule, i) => (
 							<li
 								// The list is the engine's own order, edited only here.
 								// biome-ignore lint/suspicious/noArrayIndexKey: rules have no identity besides their place
@@ -253,6 +250,7 @@ function EngineView({
 										<RuleEditor
 											number={i + 1}
 											rule={rule}
+											engine={engine}
 											onChange={(next) => replace(i, next)}
 										/>
 									) : (
@@ -288,7 +286,7 @@ function EngineView({
 										className="link-button"
 										type="button"
 										aria-label={`Move rule ${i + 1} down`}
-										disabled={locked || i === engine.components.length - 1}
+										disabled={locked || i === engine.rules.length - 1}
 										onClick={() => move(i, i + 1)}
 									>
 										↓
@@ -299,7 +297,7 @@ function EngineView({
 										aria-label={`Delete rule ${i + 1}`}
 										disabled={locked}
 										onClick={() => {
-											change(engine.components.filter((_, j) => j !== i));
+											setRules(engine.rules.filter((_, j) => j !== i));
 											setEditing(null);
 										}}
 									>
@@ -314,27 +312,38 @@ function EngineView({
 					<button
 						className="secondary"
 						type="button"
-						disabled={locked || engine.components.length >= MAX_COMPONENTS}
+						disabled={locked || engine.rules.length >= MAX_RULES}
 						onClick={() => {
-							change([...engine.components, RULE]);
-							setEditing(engine.components.length);
+							setRules([...engine.rules, RULE]);
+							setEditing(engine.rules.length);
 						}}
 					>
 						Add rule
 					</button>
 				</div>
 			</section>
+			<KnowledgeSourcesPanel
+				engine={engine}
+				locked={locked}
+				onChange={change}
+			/>
+			<PatternsPanel
+				engineName={name}
+				engine={engine}
+				locked={locked}
+				onChange={change}
+			/>
 			<StepThrough
-				components={engine.components}
+				components={engine}
 				fetchFn={fetchFn}
 				load={load}
 				onSession={onSession}
 			/>
 			<SuiteRun
 				engine={name}
-				components={engine.components}
+				components={engine}
 				fetchFn={fetchFn}
-				flush={engine.flush}
+				flush={saved.flush}
 				onRunning={setRunning}
 				onStepThrough={(exemplar) => {
 					setLoad(exemplar);
@@ -351,11 +360,13 @@ function EngineView({
 function RuleEditor({
 	number,
 	rule,
+	engine,
 	onChange,
 }: {
 	readonly number: number;
-	readonly rule: Component;
-	readonly onChange: (rule: Component) => void;
+	readonly rule: Rule;
+	readonly engine: Engine;
+	readonly onChange: (rule: Rule) => void;
 }) {
 	return (
 		<div className="rule-editor">
@@ -366,7 +377,8 @@ function RuleEditor({
 				items={rule.prerequisites}
 				choices={PREREQUISITE_CHOICES}
 				text={prerequisiteText}
-				make={(kind) => newPrerequisite(kind as PrerequisiteKind)}
+				make={(kind) => newPrerequisite(kind as PrerequisiteKind, engine)}
+				sources={engine.knowledgeSources.map((s) => s.name)}
 				onChange={(prerequisites) => onChange({ ...rule, prerequisites })}
 			/>
 			<PartList
@@ -376,7 +388,8 @@ function RuleEditor({
 				items={rule.actions}
 				choices={ACTION_CHOICES}
 				text={actionText}
-				make={(kind) => newAction(kind as ActionKind)}
+				make={(kind) => newAction(kind as ActionKind, engine)}
+				sources={runnableSources(engine)}
 				onChange={(actions) => onChange({ ...rule, actions })}
 			/>
 		</div>
@@ -395,6 +408,7 @@ function PartList<T extends Part>({
 	choices,
 	text,
 	make,
+	sources,
 	onChange,
 }: {
 	readonly legend: string;
@@ -404,6 +418,8 @@ function PartList<T extends Part>({
 	readonly choices: readonly (readonly [string, string])[];
 	readonly text: (item: T) => string;
 	readonly make: (kind: string) => T;
+	/** The knowledge sources a part of this list may name. */
+	readonly sources: readonly string[];
 	readonly onChange: (items: readonly T[]) => void;
 }) {
 	const set = (i: number, item: T) =>
@@ -455,6 +471,44 @@ function PartList<T extends Part>({
 								<option value="b">Black</option>
 							</select>
 						)}
+						{"knowledgeSource" in item && (
+							<select
+								aria-label={`${label} knowledge source`}
+								value={item.knowledgeSource}
+								onChange={(e) =>
+									set(i, { ...item, knowledgeSource: e.target.value })
+								}
+							>
+								{!sources.includes(item.knowledgeSource) && (
+									<option value={item.knowledgeSource}>
+										{item.knowledgeSource || "none: add one below"}
+									</option>
+								)}
+								{sources.map((name) => (
+									<option key={name} value={name}>
+										{name}
+									</option>
+								))}
+							</select>
+						)}
+						{"claim" in item && (
+							<select
+								aria-label={`${label} claim`}
+								value={item.claim}
+								onChange={(e) =>
+									set(i, {
+										...item,
+										claim: e.target.value as (typeof CLAIMS)[number],
+									})
+								}
+							>
+								{CLAIMS.map((c) => (
+									<option key={c} value={c}>
+										{CLAIM_LABELS[c]}
+									</option>
+								))}
+							</select>
+						)}
 						<button
 							className="link-button"
 							type="button"
@@ -481,77 +535,4 @@ function PartList<T extends Part>({
 			</button>
 		</fieldset>
 	);
-}
-
-type AutosavedEngine = {
-	/** As the editor has them, saved or not. */
-	readonly components: Engine;
-	readonly edit: (components: Engine) => void;
-	/** Renames through the same queue, so it cannot cross a save of the components on the way. */
-	readonly rename: (
-		to: string,
-	) => Promise<
-		{ ok: true; value: NamedEngine } | { ok: false; message: string }
-	>;
-	/** "Saved", or why not. Empty before the first edit. */
-	readonly status: string;
-	/** Settles once every edit so far has been sent. */
-	readonly flush: () => Promise<void>;
-};
-
-/**
- * The engine's components, saved after every edit. Saves go one at a time and only the latest waiting one
- * is sent, so a quick run of edits cannot end with an older list saved.
- */
-function useAutosavedEngine(
-	initial: NamedEngine,
-	fetchFn: FetchFn,
-): AutosavedEngine {
-	const [components, setComponents] = useState(initial.components);
-	const [status, setStatus] = useState("");
-	const name = useRef(initial.name);
-	const queued = useRef<Engine | null>(null);
-	const sending = useRef<Promise<void> | null>(null);
-
-	async function drain(): Promise<void> {
-		while (queued.current !== null) {
-			const next = queued.current;
-			queued.current = null;
-			const saved = await editEngine(
-				name.current,
-				{ components: next },
-				fetchFn,
-			);
-			if (queued.current !== null) continue;
-			setStatus(saved.ok ? "Saved" : `Not saved: ${saved.message}`);
-		}
-	}
-
-	function send(): Promise<void> {
-		if (sending.current === null) {
-			sending.current = drain().finally(() => {
-				sending.current = null;
-			});
-		}
-		return sending.current;
-	}
-
-	return {
-		components,
-		status,
-		edit(next) {
-			setComponents(next);
-			queued.current = next;
-			void send();
-		},
-		flush: async () => {
-			await sending.current;
-		},
-		async rename(to) {
-			await sending.current;
-			const renamed = await editEngine(name.current, { name: to }, fetchFn);
-			if (renamed.ok) name.current = renamed.value.name;
-			return renamed;
-		},
-	};
 }

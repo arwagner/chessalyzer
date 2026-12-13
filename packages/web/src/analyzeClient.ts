@@ -23,8 +23,8 @@ export type AnalyzeOutcome =
 	| {
 			readonly ok: true;
 			readonly analysis: Analysis;
-			/** The engine's components as the analysis ran them, so its iterations' rules can be read. */
-			readonly components: Engine;
+			/** The engine as the analysis ran it, so its iterations' rules can be read. */
+			readonly engine: Engine;
 	  }
 	| { readonly ok: false; readonly error: AnalyzeError };
 
@@ -56,8 +56,8 @@ export async function requestAnalysis(
 
 	if (response.ok) {
 		if (isAnalysis(body)) {
-			const { components, ...analysis } = body;
-			return { ok: true, analysis, components };
+			const { engine, ...analysis } = body;
+			return { ok: true, analysis, engine };
 		}
 		return fail(
 			"server",
@@ -74,13 +74,13 @@ export async function requestAnalysis(
 // malformed analysis.
 function isAnalysis(
 	body: unknown,
-): body is Analysis & { readonly components: Engine } {
+): body is Analysis & { readonly engine: Engine } {
 	const record = asRecord(body);
 	return (
 		asRecord(record?.root) !== undefined &&
 		typeof record?.finished === "boolean" &&
 		Array.isArray(record.iterations) &&
-		Array.isArray(record.components)
+		Array.isArray(asRecord(record.engine)?.rules)
 	);
 }
 

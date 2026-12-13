@@ -1,3 +1,6 @@
+import type { Claim, KnowledgeSource, Pattern } from "./pattern.ts";
+import { CLAIMS } from "./pattern.ts";
+import { parsePatterns } from "./patternParse.ts";
 import type { Side } from "./position.ts";
 
 /** What a rule matches against the current node. Every one is about that node alone. */
@@ -16,7 +19,28 @@ export type Prerequisite =
 	| { readonly kind: "some-child-not-evaluated" }
 	| { readonly kind: "side-to-move"; readonly side: Side }
 	| { readonly kind: "chosen-move-set" }
-	| { readonly kind: "chosen-move-not-set" };
+	| { readonly kind: "chosen-move-not-set" }
+	| { readonly kind: "knowledge-source-run"; readonly knowledgeSource: string }
+	| {
+			readonly kind: "knowledge-source-not-run";
+			readonly knowledgeSource: string;
+	  }
+	| { readonly kind: "has-assertion"; readonly claim: Claim }
+	| { readonly kind: "has-untried-plan" }
+	| { readonly kind: "no-untried-plan" }
+	| { readonly kind: "following-plan" }
+	| { readonly kind: "not-following-plan" }
+	/** Following a plan, with the plan's side to move: the offense. */
+	| { readonly kind: "plan-side-to-move" }
+	/** Following a plan, with the other side to move: the defense. */
+	| { readonly kind: "other-side-to-move" }
+	| { readonly kind: "plan-step-left" }
+	| { readonly kind: "no-plan-step-left" }
+	/**
+	 * The child proven best for the side to move is proven at least as good as every other child, and every
+	 * untried plan, could still turn out: nothing else can beat it.
+	 */
+	| { readonly kind: "best-child-separated" };
 
 /** What a rule does when it matches, to the current node unless it says otherwise. */
 export type AnalysisAction =
@@ -26,7 +50,15 @@ export type AnalysisAction =
 	| { readonly kind: "evaluate-from-children" }
 	| { readonly kind: "go-to-first-unevaluated-child" }
 	| { readonly kind: "go-to-parent" }
-	| { readonly kind: "choose-best-child" };
+	| { readonly kind: "choose-best-child" }
+	| { readonly kind: "run-knowledge-source"; readonly knowledgeSource: string }
+	| { readonly kind: "follow-best-untried-plan" }
+	| { readonly kind: "take-plan-step" }
+	| { readonly kind: "evaluate-with-threats" }
+	| { readonly kind: "go-to-root" }
+	| { readonly kind: "go-to-most-promising-child" }
+	| { readonly kind: "go-to-second-most-promising-child" }
+	| { readonly kind: "back-up-to-root" };
 
 export type Rule = {
 	readonly kind: "rule";
@@ -36,11 +68,12 @@ export type Rule = {
 	readonly actions: readonly AnalysisAction[];
 };
 
-/** Every component is a rule for now; the kind leaves room for others. */
-export type Component = Rule;
-
-/** An engine's components, in order: the first rule that matches wins. */
-export type Engine = readonly Component[];
+/** Its rules in order, the first that matches winning, and the patterns and knowledge sources they use. */
+export type Engine = {
+	readonly rules: readonly Rule[];
+	readonly patterns: readonly Pattern[];
+	readonly knowledgeSources: readonly KnowledgeSource[];
+};
 
 export const PREREQUISITE_KINDS = [
 	"is-root",
@@ -58,6 +91,18 @@ export const PREREQUISITE_KINDS = [
 	"side-to-move",
 	"chosen-move-set",
 	"chosen-move-not-set",
+	"knowledge-source-run",
+	"knowledge-source-not-run",
+	"has-assertion",
+	"has-untried-plan",
+	"no-untried-plan",
+	"following-plan",
+	"not-following-plan",
+	"plan-side-to-move",
+	"other-side-to-move",
+	"plan-step-left",
+	"no-plan-step-left",
+	"best-child-separated",
 ] as const satisfies readonly Prerequisite["kind"][];
 
 export const ACTION_KINDS = [
@@ -68,55 +113,22 @@ export const ACTION_KINDS = [
 	"go-to-first-unevaluated-child",
 	"go-to-parent",
 	"choose-best-child",
+	"run-knowledge-source",
+	"follow-best-untried-plan",
+	"take-plan-step",
+	"evaluate-with-threats",
+	"go-to-root",
+	"go-to-most-promising-child",
+	"go-to-second-most-promising-child",
+	"back-up-to-root",
 ] as const satisfies readonly AnalysisAction["kind"][];
 
 // Bounds on editor input. A depth past 20 could never be reached within an analysis budget.
-export const MAX_COMPONENTS = 100;
+export const MAX_RULES = 100;
 export const MAX_PARTS_PER_RULE = 10;
 export const MAX_DEPTH_SETTING = 20;
 
-/**
- * Minimax to depth 3, as rules: an engine an editor can start from. Each node is expanded, its children
- * visited in move order, and its evaluation taken from theirs, or statically at depth 0 or game over. The
- * last rule needs children, or a root with no moves would match it for ever.
- */
-export const MINIMAX: Engine = [
-	rule(
-		[{ kind: "is-root" }, { kind: "depth-unset" }],
-		[{ kind: "set-depth", depth: 3 }],
-	),
-	rule(
-		[{ kind: "not-evaluated" }, { kind: "depth-is", depth: 0 }],
-		[{ kind: "evaluate-statically" }, { kind: "go-to-parent" }],
-	),
-	rule(
-		[{ kind: "not-evaluated" }, { kind: "game-over" }],
-		[{ kind: "evaluate-statically" }, { kind: "go-to-parent" }],
-	),
-	rule(
-		[{ kind: "not-evaluated" }, { kind: "no-children" }],
-		[{ kind: "expand" }],
-	),
-	rule(
-		[{ kind: "some-child-not-evaluated" }],
-		[{ kind: "go-to-first-unevaluated-child" }],
-	),
-	rule(
-		[{ kind: "every-child-evaluated" }, { kind: "not-evaluated" }],
-		[{ kind: "evaluate-from-children" }, { kind: "go-to-parent" }],
-	),
-	rule(
-		[
-			{ kind: "is-root" },
-			{ kind: "evaluated" },
-			{ kind: "has-children" },
-			{ kind: "chosen-move-not-set" },
-		],
-		[{ kind: "choose-best-child" }],
-	),
-];
-
-function rule(
+export function rule(
 	prerequisites: readonly Prerequisite[],
 	actions: readonly AnalysisAction[],
 ): Rule {
@@ -127,34 +139,64 @@ export type EngineResult =
 	| { readonly ok: true; readonly engine: Engine }
 	| { readonly ok: false; readonly error: string };
 
-/** Reads an engine's components from parsed JSON, keeping only the fields each part needs. */
+/**
+ * Reads an engine from parsed JSON, keeping only the fields each part needs, and refusing one whose rules
+ * or goals name a knowledge source or pattern it does not have. A bare list is read as an engine's rules,
+ * as engines were kept before they had patterns.
+ */
 export function parseEngine(value: unknown): EngineResult {
-	if (!Array.isArray(value)) return fail("components must be a list");
-	if (value.length > MAX_COMPONENTS) {
-		return fail(`an engine can have at most ${MAX_COMPONENTS} components`);
+	const record = Array.isArray(value)
+		? { rules: value, patterns: [], knowledgeSources: [] }
+		: asRecord(value);
+	if (record === undefined) return fail("an engine must be an object");
+	const read = parsePatterns(
+		record.patterns ?? [],
+		record.knowledgeSources ?? [],
+	);
+	if (!read.ok) return read;
+	const rules = parseRules(record.rules ?? [], read.knowledgeSources);
+	if (!rules.ok) return rules;
+	return {
+		ok: true,
+		engine: {
+			rules: rules.rules,
+			patterns: read.patterns,
+			knowledgeSources: read.knowledgeSources,
+		},
+	};
+}
+
+function parseRules(
+	value: unknown,
+	sources: readonly KnowledgeSource[],
+): { ok: true; rules: Rule[] } | { ok: false; error: string } {
+	if (!Array.isArray(value)) return fail("rules must be a list");
+	if (value.length > MAX_RULES) {
+		return fail(`an engine can have at most ${MAX_RULES} rules`);
 	}
-	const engine: Rule[] = [];
+	const rules: Rule[] = [];
 	for (const [i, item] of value.entries()) {
-		const read = parseRule(item);
-		if (!read.ok) return fail(`component ${i + 1}: ${read.error}`);
-		engine.push(read.rule);
+		const read = parseRule(item, sources);
+		if (!read.ok) return fail(`rule ${i + 1}: ${read.error}`);
+		rules.push(read.rule);
 	}
-	return { ok: true, engine };
+	return { ok: true, rules };
 }
 
 function parseRule(
 	value: unknown,
+	sources: readonly KnowledgeSource[],
 ): { ok: true; rule: Rule } | { ok: false; error: string } {
 	const record = asRecord(value);
 	if (record === undefined || record.kind !== "rule") {
-		return fail('a component must be an object of kind "rule"');
+		return fail('a rule must be an object of kind "rule"');
 	}
 	const prerequisites = parseList(record.prerequisites, "prerequisite", (v) =>
-		parsePrerequisite(v),
+		parsePrerequisite(v, sources),
 	);
 	if (!prerequisites.ok) return prerequisites;
 	const actions = parseList(record.actions, "analysis action", (v) =>
-		parseAction(v),
+		parseAction(v, sources),
 	);
 	if (!actions.ok) return actions;
 	return {
@@ -183,7 +225,10 @@ function parseList<T>(
 	return { ok: true, items };
 }
 
-function parsePrerequisite(value: unknown): Prerequisite | string {
+function parsePrerequisite(
+	value: unknown,
+	sources: readonly KnowledgeSource[],
+): Prerequisite | string {
 	const record = asRecord(value);
 	const kind = record?.kind;
 	if (!isOneOf(PREREQUISITE_KINDS, kind)) return "unknown prerequisite";
@@ -199,12 +244,24 @@ function parsePrerequisite(value: unknown): Prerequisite | string {
 				? { kind, side }
 				: 'side must be "w" or "b"';
 		}
+		case "knowledge-source-run":
+		case "knowledge-source-not-run": {
+			const name = knowledgeSourceSetting(record?.knowledgeSource, sources);
+			return name.ok ? { kind, knowledgeSource: name.name } : name.error;
+		}
+		case "has-assertion": {
+			const claim = record?.claim;
+			return isOneOf(CLAIMS, claim) ? { kind, claim } : "unknown claim";
+		}
 		default:
 			return { kind };
 	}
 }
 
-function parseAction(value: unknown): AnalysisAction | string {
+function parseAction(
+	value: unknown,
+	sources: readonly KnowledgeSource[],
+): AnalysisAction | string {
 	const record = asRecord(value);
 	const kind = record?.kind;
 	if (!isOneOf(ACTION_KINDS, kind)) return "unknown analysis action";
@@ -212,7 +269,29 @@ function parseAction(value: unknown): AnalysisAction | string {
 		const depth = depthSetting(record?.depth);
 		return typeof depth === "string" ? depth : { kind, depth };
 	}
+	if (kind === "run-knowledge-source") {
+		const name = knowledgeSourceSetting(record?.knowledgeSource, sources);
+		if (!name.ok) return name.error;
+		const source = sources.find((s) => s.name === name.name);
+		if (source !== undefined && source.parameters.length > 0) {
+			return `knowledge source ${name.name} has parameters, so only a goal can run it`;
+		}
+		return { kind, knowledgeSource: name.name };
+	}
 	return { kind };
+}
+
+function knowledgeSourceSetting(
+	value: unknown,
+	sources: readonly KnowledgeSource[],
+): { ok: true; name: string } | { ok: false; error: string } {
+	if (typeof value !== "string") {
+		return fail("knowledgeSource must be the name of a knowledge source");
+	}
+	if (!sources.some((s) => s.name === value)) {
+		return fail(`no knowledge source is named ${value}`);
+	}
+	return { ok: true, name: value };
 }
 
 function depthSetting(value: unknown): number | string {

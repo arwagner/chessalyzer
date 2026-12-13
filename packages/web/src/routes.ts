@@ -10,6 +10,7 @@ export type Route =
 	  }
 	| { readonly page: "engines" }
 	| { readonly page: "engine"; readonly name: string }
+	| { readonly page: "pattern"; readonly engine: string; readonly name: string }
 	| { readonly page: "not-found" };
 
 export const SUITES_HREF = "/suites";
@@ -17,6 +18,11 @@ export const ENGINES_HREF = "/engines";
 
 export function engineHref(name: string): string {
 	return `${ENGINES_HREF}/${encodeURIComponent(name)}`;
+}
+
+/** One of an engine's patterns, by its name, which is unique within the engine. */
+export function patternHref(engine: string, pattern: string): string {
+	return `${engineHref(engine)}/patterns/${encodeURIComponent(pattern)}`;
 }
 
 /** With a position, the workspace opens on it, so an exemplar can be linked to. */
@@ -42,6 +48,19 @@ export function parseRoute(href: string): Route {
 	}
 	if (path === SUITES_HREF) return { page: "suites" };
 	if (path === ENGINES_HREF) return { page: "engines" };
+	const [, owner, pattern] =
+		/^\/engines\/([^/]+)\/patterns\/([^/]+)$/.exec(path) ?? [];
+	if (owner !== undefined && pattern !== undefined) {
+		try {
+			return {
+				page: "pattern",
+				engine: decodeURIComponent(owner),
+				name: decodeURIComponent(pattern),
+			};
+		} catch {
+			return { page: "not-found" };
+		}
+	}
 	const [, engine] = /^\/engines\/([^/]+)$/.exec(path) ?? [];
 	if (engine !== undefined) {
 		try {

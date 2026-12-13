@@ -6,9 +6,14 @@ export type EngineSummary = {
 	readonly componentCount: number;
 };
 
-export type NamedEngine = {
-	readonly name: string;
-	readonly components: Engine;
+export type NamedEngine = Engine & { readonly name: string };
+
+/** What to change: its name, and any parts given, each replacing what the engine had. */
+export type EngineChange = {
+	readonly name?: string;
+	readonly rules?: Engine["rules"];
+	readonly patterns?: Engine["patterns"];
+	readonly knowledgeSources?: Engine["knowledgeSources"];
 };
 
 const ENGINES_PATH = "/api/engines";
@@ -45,7 +50,7 @@ export async function getEngine(
 /** Gives back the engine as the server kept it. */
 export async function editEngine(
 	name: string,
-	change: { readonly name?: string; readonly components?: Engine },
+	change: EngineChange,
 	fetchFn: FetchFn,
 ): Promise<Outcome<NamedEngine>> {
 	return engineOf(await call(fetchFn, "PATCH", enginePath(name), change));
@@ -62,13 +67,19 @@ export async function deleteEngine(
 function engineOf(outcome: Outcome<unknown>): Outcome<NamedEngine> {
 	if (!outcome.ok) return outcome;
 	const engine = asRecord(asRecord(outcome.value)?.engine);
-	// Only the shape: the server read the components before keeping them.
-	return typeof engine?.name === "string" && Array.isArray(engine.components)
+	// Only the shape: the server read the engine before keeping it.
+	return typeof engine?.name === "string" &&
+		Array.isArray(engine.rules) &&
+		Array.isArray(engine.patterns) &&
+		Array.isArray(engine.knowledgeSources)
 		? {
 				ok: true,
 				value: {
 					name: engine.name,
-					components: engine.components as Engine,
+					rules: engine.rules as Engine["rules"],
+					patterns: engine.patterns as Engine["patterns"],
+					knowledgeSources:
+						engine.knowledgeSources as Engine["knowledgeSources"],
 				},
 			}
 		: { ok: false, message: "server responded without the engine" };

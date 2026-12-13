@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { type Engine, MINIMAX } from "@chessalyzer/core";
+import { MINIMAX, type Rule } from "@chessalyzer/core";
 import {
 	cleanup,
 	fireEvent,
@@ -10,17 +10,21 @@ import {
 import { afterEach, describe, expect, test } from "vitest";
 import { ENGINES_HREF, engineHref } from "../src/routes.ts";
 import { Site } from "../src/Site.tsx";
-import { type FakeEngines, fakeEnginesServer } from "./fakeEnginesServer.ts";
+import {
+	type FakeEngines,
+	fakeEnginesServer,
+	rulesOnly,
+} from "./fakeEnginesServer.ts";
 import { memoryNavigation } from "./memoryNavigation.ts";
 
 afterEach(cleanup);
 
-const EXPAND: Engine[number] = {
+const EXPAND: Rule = {
 	kind: "rule",
 	prerequisites: [{ kind: "is-root" }],
 	actions: [{ kind: "expand" }],
 };
-const EVALUATE: Engine[number] = {
+const EVALUATE: Rule = {
 	kind: "rule",
 	prerequisites: [{ kind: "depth-is", depth: 0 }],
 	actions: [{ kind: "evaluate-statically" }],
@@ -65,7 +69,7 @@ describe("engines page", () => {
 			ENGINES_HREF,
 			new Map([
 				["minimax", MINIMAX],
-				["ab", [EXPAND]],
+				["ab", rulesOnly([EXPAND])],
 			]),
 		);
 		const list = await screen.findByRole("list", { name: "Engines" });
@@ -73,7 +77,7 @@ describe("engines page", () => {
 			within(list)
 				.getAllByRole("listitem")
 				.map((li) => li.querySelector(".suite-summary")?.textContent),
-		).toEqual(["ab1 rule", "minimax7 rules"]);
+		).toEqual(["ab1 component", `minimax${MINIMAX.rules.length} components`]);
 		expect(
 			screen
 				.getByRole("link", { name: "Engines" })
@@ -92,7 +96,7 @@ describe("engines page", () => {
 
 		expect(await screen.findByText("No rules yet.")).toBeTruthy();
 		expect(navigation.current()).toBe(engineHref("ab"));
-		expect(engines.get("ab")).toEqual([]);
+		expect(engines.get("ab")?.rules).toEqual([]);
 	});
 
 	test("deleting an engine asks first, saying how many rules go with it", async () => {
@@ -107,7 +111,9 @@ describe("engines page", () => {
 		);
 
 		expect(await screen.findByText(/No engines yet/)).toBeTruthy();
-		expect(asked).toEqual(["Delete minimax and its 7 rules?"]);
+		expect(asked).toEqual([
+			`Delete minimax and its ${MINIMAX.rules.length} components?`,
+		]);
 		expect(engines.size).toBe(0);
 	});
 });
@@ -128,12 +134,12 @@ describe("engine page", () => {
 	});
 
 	test("Add rule adds one, open for editing, and saves it", async () => {
-		const engines: FakeEngines = new Map([["ab", []]]);
+		const engines: FakeEngines = new Map([["ab", rulesOnly([])]]);
 		site(engineHref("ab"), engines);
 		fireEvent.click(await screen.findByRole("button", { name: "Add rule" }));
 
 		await saved();
-		expect(engines.get("ab")).toEqual([EXPAND]);
+		expect(engines.get("ab")?.rules).toEqual([EXPAND]);
 		expect(screen.getByLabelText("Rule 1 prerequisite 1")).toHaveProperty(
 			"value",
 			"is-root",
@@ -143,7 +149,7 @@ describe("engine page", () => {
 	});
 
 	test("editing a rule's parts and their settings saves each change", async () => {
-		const engines: FakeEngines = new Map([["ab", [EXPAND]]]);
+		const engines: FakeEngines = new Map([["ab", rulesOnly([EXPAND])]]);
 		site(engineHref("ab"), engines);
 		fireEvent.click(await screen.findByRole("button", { name: "Edit rule 1" }));
 
@@ -169,7 +175,7 @@ describe("engine page", () => {
 		});
 
 		await saved();
-		expect(engines.get("ab")).toEqual([
+		expect(engines.get("ab")?.rules).toEqual([
 			{
 				kind: "rule",
 				prerequisites: [
@@ -186,7 +192,7 @@ describe("engine page", () => {
 	});
 
 	test("a rule keeps at least one prerequisite and one action", async () => {
-		site(engineHref("ab"), new Map([["ab", [EXPAND]]]));
+		site(engineHref("ab"), new Map([["ab", rulesOnly([EXPAND])]]));
 		fireEvent.click(await screen.findByRole("button", { name: "Edit rule 1" }));
 		expect(button("Remove rule 1 prerequisite 1")).toHaveProperty(
 			"disabled",
@@ -196,7 +202,9 @@ describe("engine page", () => {
 	});
 
 	test("rules move up and down, and can be deleted, each change saved", async () => {
-		const engines: FakeEngines = new Map([["ab", [EXPAND, EVALUATE]]]);
+		const engines: FakeEngines = new Map([
+			["ab", rulesOnly([EXPAND, EVALUATE])],
+		]);
 		site(engineHref("ab"), engines);
 		fireEvent.click(
 			await screen.findByRole("button", { name: "Move rule 2 up" }),
@@ -206,16 +214,18 @@ describe("engine page", () => {
 			"is the root → expand",
 		]);
 		await saved();
-		expect(engines.get("ab")).toEqual([EVALUATE, EXPAND]);
+		expect(engines.get("ab")?.rules).toEqual([EVALUATE, EXPAND]);
 
 		fireEvent.click(button("Delete rule 1"));
 		expect(rules()).toEqual(["is the root → expand"]);
 		await screen.findByText("Saved");
-		await expect.poll(() => engines.get("ab")).toEqual([EXPAND]);
+		await expect.poll(() => engines.get("ab")?.rules).toEqual([EXPAND]);
 	});
 
 	test("a rule can be dragged to a new place", async () => {
-		const engines: FakeEngines = new Map([["ab", [EXPAND, EVALUATE]]]);
+		const engines: FakeEngines = new Map([
+			["ab", rulesOnly([EXPAND, EVALUATE])],
+		]);
 		site(engineHref("ab"), engines);
 		const [first, second] = within(
 			await screen.findByRole("list", { name: "Rules" }),
@@ -231,11 +241,11 @@ describe("engine page", () => {
 			"is the root → expand",
 		]);
 		await saved();
-		expect(engines.get("ab")).toEqual([EVALUATE, EXPAND]);
+		expect(engines.get("ab")?.rules).toEqual([EVALUATE, EXPAND]);
 	});
 
 	test("renaming the engine moves it to its new address", async () => {
-		const engines: FakeEngines = new Map([["ab", [EXPAND]]]);
+		const engines: FakeEngines = new Map([["ab", rulesOnly([EXPAND])]]);
 		const navigation = site(engineHref("ab"), engines);
 		fireEvent.click(await screen.findByRole("button", { name: "ab" }));
 		const field = screen.getByLabelText("Name");
@@ -248,7 +258,7 @@ describe("engine page", () => {
 	});
 
 	test("deleting the engine asks first, then goes back to the list", async () => {
-		const engines: FakeEngines = new Map([["ab", []]]);
+		const engines: FakeEngines = new Map([["ab", rulesOnly([])]]);
 		const asked: string[] = [];
 		const navigation = site(engineHref("ab"), engines, (message) => {
 			asked.push(message);

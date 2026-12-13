@@ -7,9 +7,10 @@ import {
 	visitedNodeCount,
 } from "../src/analysis.ts";
 import { analyze, createStepper, MAX_ITERATIONS } from "../src/analyze.ts";
-import { type Engine, MINIMAX, type Rule } from "../src/engine.ts";
-import { MATE_EVALUATION } from "../src/evaluate.ts";
-import { parsed, STALEMATE, ticking } from "./fixtures.ts";
+import type { Engine, Rule } from "../src/engine.ts";
+import { EVALUATION_BOUND, exact, MATE_EVALUATION } from "../src/evaluate.ts";
+import { MINIMAX, PARADISE } from "../src/named.ts";
+import { parsed, STALEMATE, START, ticking } from "./fixtures.ts";
 
 // White mates with Ra8#.
 const MATE_IN_ONE = parsed("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1");
@@ -25,8 +26,17 @@ function rule(
 	return { kind: "rule", prerequisites, actions };
 }
 
-function run(engine: Engine, position = MATE_IN_ONE): Analysis {
-	return analyze(position, engine, 1000, never);
+/** An engine of these rules alone. */
+function rules(list: readonly Rule[]): Engine {
+	return { rules: list, patterns: [], knowledgeSources: [] };
+}
+
+function run(
+	engine: Engine | readonly Rule[],
+	position = MATE_IN_ONE,
+): Analysis {
+	const e = Array.isArray(engine) ? rules(engine) : (engine as Engine);
+	return analyze(position, e, 1000, never);
 }
 
 describe("analyze", () => {
@@ -72,7 +82,13 @@ describe("analyze", () => {
 			rule: 0,
 			changes: [
 				{ kind: "depth", node: 0, depth: 1 },
-				{ kind: "expanded", node: 0, depth: 0 },
+				{
+					kind: "expanded",
+					node: 0,
+					children: analysis.root.children.map((c) => c.id),
+					depth: 0,
+					following: null,
+				},
 				{ kind: "evaluation", node: child?.id, evaluation: child?.evaluation },
 			],
 		});
@@ -85,7 +101,7 @@ describe("analyze", () => {
 		const analysis = run(MINIMAX);
 		expect(analysis.finished).toBe(true);
 		expect(analysis.chosenMove).toBe("Ra8#");
-		expect(analysis.evaluation).toBe(MATE_EVALUATION - 1);
+		expect(analysis.evaluation).toEqual(exact(MATE_EVALUATION - 1));
 		expect(analysis.root.depth).toBe(3);
 		expect(analysisDepth(analysis.root)).toBe(3);
 	});
@@ -93,7 +109,7 @@ describe("analyze", () => {
 	test("minimax evaluates a root with no moves, and stops", () => {
 		const analysis = run(MINIMAX, STALEMATE);
 		expect(analysis.finished).toBe(true);
-		expect(analysis.evaluation).toBe(0);
+		expect(analysis.evaluation).toEqual(exact(0));
 		expect(analysis.chosenMove).toBeNull();
 		expect(analysis.iterations.at(-1)?.rule).toBeNull();
 	});
@@ -101,7 +117,7 @@ describe("analyze", () => {
 	test("a rule that changes nothing matches again until the budget runs out, leaving the analysis unfinished", () => {
 		const analysis = analyze(
 			MATE_IN_ONE,
-			[rule([{ kind: "is-root" }], [{ kind: "go-to-parent" }])],
+			rules([rule([{ kind: "is-root" }], [{ kind: "go-to-parent" }])]),
 			50,
 			ticking(),
 		);
@@ -137,8 +153,30 @@ describe("analyze", () => {
 		]);
 	});
 
+	test("evaluating from children counts a child not yet evaluated as unbounded once every move has one", () => {
+		// Expand the root, evaluate only its first child, and back up.
+		const analysis = run([
+			rule(
+				[{ kind: "is-root" }, { kind: "no-children" }],
+				[
+					{ kind: "expand" },
+					{ kind: "go-to-first-unevaluated-child" },
+					{ kind: "evaluate-statically" },
+					{ kind: "go-to-parent" },
+					{ kind: "evaluate-from-children" },
+				],
+			),
+		]);
+		// White to move: the evaluated child proves its lower bound, the others could still be anything.
+		const first = analysis.root.children[0]?.evaluation;
+		expect(analysis.evaluation).toEqual({
+			lower: first?.lower,
+			upper: EVALUATION_BOUND,
+		});
+	});
+
 	test("refuses a budget that is not a positive number", () => {
-		expect(() => analyze(MATE_IN_ONE, [], 0, never)).toThrow(RangeError);
+		expect(() => analyze(MATE_IN_ONE, rules([]), 0, never)).toThrow(RangeError);
 	});
 });
 
@@ -153,7 +191,16 @@ describe("stateAfter", () => {
 
 	test("before any iteration it is the root alone, about to have the rules tried on it", () => {
 		expect(stateAfter(analysis, 0)).toEqual({
-			root: { ...analysis.root, depth: null, evaluation: null, children: [] },
+			root: {
+				...analysis.root,
+				depth: null,
+				evaluation: null,
+				children: [],
+				assertions: [],
+				plans: [],
+				following: null,
+				knowledgeSources: [],
+			},
 			chosenMove: null,
 			current: 0,
 		});
@@ -215,11 +262,137 @@ describe("createStepper", () => {
 	});
 
 	test("once done it takes no more steps", () => {
-		const stepper = createStepper(MATE_IN_ONE, []);
+		const stepper = createStepper(MATE_IN_ONE, rules([]));
 		expect(stepper.peek()).toBeNull();
 		expect(stepper.step()).toEqual({ node: 0, rule: null, changes: [] });
 		expect(stepper.done()).toBe(true);
 		expect(stepper.step()).toBeNull();
 		expect(stepper.count()).toBe(1);
+	});
+});
+
+describe("analyzing with patterns and plans", () => {
+	// White to move: the black queen on d5 hangs to the knight on c3 and the rook on d1.
+	const HANGING_QUEEN = parsed("4k3/8/8/3q4/8/2N5/8/3RK3 w - - 0 1");
+	// White to move: the rook on a1 attacks the black knight on a8, which has no safe square.
+	const TRAPPED_KNIGHT = parsed("n3k3/8/8/2P1B3/8/8/8/R3K3 w - - 0 1");
+
+	test("paradise follows the mate in one its threats propose, and chooses it", () => {
+		const analysis = run(PARADISE, MATE_IN_ONE);
+		expect(analysis.finished).toBe(true);
+		expect(analysis.chosenMove).toBe("Ra8#");
+		expect(analysis.root.assertions).toContainEqual({
+			claim: "threatens-mate",
+			subject: { kind: "position" },
+			pattern: "mate in one",
+		});
+	});
+
+	test("paradise stops once nothing left could beat the move it has proven: the second capture of the queen is never tried", () => {
+		const analysis = run(PARADISE, HANGING_QUEEN);
+		expect(analysis.chosenMove).toBe("Rxd5");
+		expect(analysis.root.children.map((c) => c.move)).toEqual(["Rxd5"]);
+		expect(analysis.root.plans.map((p) => p.tried)).toEqual([true, false]);
+		// Every reply to Rxd5 was looked at, each following what was left of the plan: nothing.
+		const after = analysis.root.children[0];
+		expect(after?.following?.steps).toEqual([]);
+		expect(after?.children.length).toBeGreaterThan(0);
+		expect(after?.children.every((c) => c.following?.steps.length === 0)).toBe(
+			true,
+		);
+	});
+
+	test("a goal is elaborated by running its knowledge source with the match's pieces and squares", () => {
+		// Threats of the trapped piece alone, whose plan is a goal: en prise would otherwise capture it first.
+		const trappedOnly: Engine = {
+			...PARADISE,
+			knowledgeSources: PARADISE.knowledgeSources.map((s) =>
+				s.name === "threats" ? { ...s, patterns: ["trapped piece"] } : s,
+			),
+		};
+		const analysis = run(trappedOnly, TRAPPED_KNIGHT);
+		expect(analysis.chosenMove).toBe("Rxa8+");
+		expect(stateAfter(analysis, analysis.iterations.length).root).toEqual(
+			analysis.root,
+		);
+		const changes = analysis.iterations.flatMap((i) => i.changes);
+		expect(changes).toContainEqual(
+			expect.objectContaining({
+				kind: "knowledge-source",
+				knowledgeSource: "safe capture of",
+				arguments: [{ parameter: "X", square: "a8" }],
+				proposed: [],
+			}),
+		);
+	});
+
+	test("paradise with no plan looks one move ahead", () => {
+		const analysis = run(PARADISE, START);
+		expect(analysis.finished).toBe(true);
+		expect(analysis.chosenMove).not.toBeNull();
+		expect(analysis.root.plans).toEqual([]);
+	});
+
+	test("replaying every iteration rebuilds the analysis, assertions, plans and all", () => {
+		for (const position of [HANGING_QUEEN, TRAPPED_KNIGHT, MATE_IN_ONE]) {
+			const analysis = run(PARADISE, position);
+			expect(stateAfter(analysis, analysis.iterations.length).root).toEqual(
+				analysis.root,
+			);
+		}
+	});
+
+	test("backing up to the root re-evaluates every node on the way from its children, then goes to the root", () => {
+		const analysis = run(
+			rules([
+				rule(
+					[{ kind: "is-root" }, { kind: "no-children" }],
+					[
+						{ kind: "set-depth", depth: 2 },
+						{ kind: "expand" },
+						{ kind: "go-to-first-unevaluated-child" },
+						{ kind: "expand" },
+						{ kind: "go-to-first-unevaluated-child" },
+						{ kind: "evaluate-statically" },
+						{ kind: "back-up-to-root" },
+					],
+				),
+			]),
+		);
+		const child = analysis.root.children[0];
+		const grandchild = child?.children[0];
+		// Black to move at the child: an evaluated reply is an upper bound on it, the rest unbounded below.
+		expect(child?.evaluation).toEqual({
+			lower: -EVALUATION_BOUND,
+			upper: grandchild?.evaluation?.upper,
+		});
+		expect(analysis.root.evaluation).toEqual({
+			lower: -EVALUATION_BOUND,
+			upper: EVALUATION_BOUND,
+		});
+		expect(analysis.iterations.at(-1)?.node).toBe(0);
+	});
+
+	test("the most promising child is the one whose evaluation could still turn out best for the side to move", () => {
+		const analysis = run(
+			rules([
+				rule(
+					[{ kind: "is-root" }, { kind: "no-children" }],
+					[
+						{ kind: "expand" },
+						{ kind: "go-to-first-unevaluated-child" },
+						{ kind: "evaluate-statically" },
+						{ kind: "go-to-parent" },
+						{ kind: "go-to-first-unevaluated-child" },
+						{ kind: "evaluate-with-threats" },
+						{ kind: "go-to-root" },
+						{ kind: "go-to-most-promising-child" },
+						{ kind: "set-depth", depth: 7 },
+					],
+				),
+			]),
+		);
+		// Both are exact and equal: the first wins the tie.
+		expect(analysis.root.children[0]?.depth).toBe(7);
 	});
 });

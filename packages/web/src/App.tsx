@@ -2,6 +2,8 @@ import {
 	type Analysis,
 	analysisDepth,
 	type Engine,
+	findNode,
+	type Node,
 	stateAfter,
 	visitedNodeCount,
 } from "@chessalyzer/core";
@@ -10,6 +12,7 @@ import { AddToSuite } from "./AddToSuite.tsx";
 import { requestAnalysis } from "./analyzeClient.ts";
 import { Board } from "./Board.tsx";
 import { type EngineSummary, listEngines } from "./enginesClient.ts";
+import { evaluationText } from "./evaluationText.ts";
 import type { FetchFn } from "./http.ts";
 import { IterationTree } from "./IterationTree.tsx";
 import {
@@ -18,6 +21,7 @@ import {
 	selectNode,
 	toggleNode,
 } from "./iterationTree.ts";
+import { NodeDetails } from "./NodeDetails.tsx";
 import { Link } from "./navigation.tsx";
 import { iterationText } from "./replayText.ts";
 import { ENGINES_HREF } from "./routes.ts";
@@ -81,7 +85,7 @@ export function App({ fetchFn, initialFen = START_FEN }: AppProps) {
 		const outcome = await requestAnalysis({ fen, engine, budgetMs }, fetchFn);
 		setRunning(false);
 		if (outcome.ok) {
-			const { analysis, components } = outcome;
+			const { analysis, engine: components } = outcome;
 			setError(null);
 			// Opens on the analysis as its last iteration left it.
 			setShown({
@@ -213,7 +217,7 @@ export function App({ fetchFn, initialFen = START_FEN }: AppProps) {
 											<dd>
 												{shown.analysis.evaluation === null
 													? "None"
-													: `${shown.analysis.evaluation} cp`}
+													: evaluationText(shown.analysis.evaluation)}
 											</dd>
 										</div>
 										<div>
@@ -296,6 +300,12 @@ export function App({ fetchFn, initialFen = START_FEN }: AppProps) {
 										)}
 									</p>
 								</div>
+								{state && findNode(state.root, shown.selected) && (
+									<NodeDetails
+										node={findNode(state.root, shown.selected) as Node}
+										iteration={shown.analysis.iterations[shown.step - 1]}
+									/>
+								)}
 								<IterationTree
 									root={state.root}
 									marks={{

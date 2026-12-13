@@ -11,7 +11,12 @@ import { afterEach, describe, expect, test } from "vitest";
 import type { FetchFn } from "../src/http.ts";
 import { engineHref } from "../src/routes.ts";
 import { Site } from "../src/Site.tsx";
-import { type FakeEngines, fakeEnginesServer } from "./fakeEnginesServer.ts";
+import {
+	EMPTY,
+	type FakeEngines,
+	fakeEnginesServer,
+	rulesOnly,
+} from "./fakeEnginesServer.ts";
 import { type FakeSuites, fakeSuitesServer } from "./fakeSuitesServer.ts";
 import { memoryNavigation } from "./memoryNavigation.ts";
 
@@ -21,7 +26,7 @@ afterEach(cleanup);
 const FEN = "3k4/r6R/8/8/8/8/3K4/8 w - - 0 1";
 
 /** One move deep: expand the root, evaluate each move statically, choose the best. */
-const GREEDY: Engine = [
+const GREEDY: Engine = rulesOnly([
 	{
 		kind: "rule",
 		prerequisites: [{ kind: "is-root" }, { kind: "no-children" }],
@@ -41,7 +46,7 @@ const GREEDY: Engine = [
 		prerequisites: [{ kind: "is-root" }, { kind: "chosen-move-not-set" }],
 		actions: [{ kind: "choose-best-child" }],
 	},
-];
+]);
 
 function suites(): FakeSuites {
 	return new Map([
@@ -71,13 +76,13 @@ function server(engines: FakeEngines, held: FakeSuites): FetchFn {
 		if (url.startsWith("/api/engines")) return toEngines(url, init);
 		if (url.startsWith("/api/suites")) return toSuites(url, init);
 		const body = JSON.parse(init.body ?? "{}");
-		const components = engines.get(body.engine) ?? [];
+		const components = engines.get(body.engine) ?? EMPTY;
 		const parsed = parsePosition(body.fen);
 		if (!parsed.ok) throw new Error(parsed.error);
 		const analysis = analyze(parsed.position, components, body.budgetMs, {
 			clock: () => 0,
 		});
-		return new Response(JSON.stringify({ ...analysis, components }), {
+		return new Response(JSON.stringify({ ...analysis, engine: components }), {
 			status: 200,
 		});
 	};
@@ -219,7 +224,7 @@ describe("running on suites", () => {
 	});
 
 	test("an engine that does nothing fails each check, saying which", async () => {
-		await enginePage([]);
+		await enginePage(EMPTY);
 		const results = await runOnTest();
 		await within(results).findByText("0 of 1 exemplars passed · 0 of 2 checks");
 		expect(within(results).getByText("Rxa7; chooses Rxa7")).toBeTruthy();

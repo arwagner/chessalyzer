@@ -3,6 +3,21 @@ import type { FetchFn } from "../src/http.ts";
 
 export type FakeEngines = Map<string, Engine>;
 
+export const EMPTY: Engine = { rules: [], patterns: [], knowledgeSources: [] };
+
+/** An engine of these rules alone. */
+export function rulesOnly(rules: Engine["rules"]): Engine {
+	return { ...EMPTY, rules };
+}
+
+function size(engine: Engine | undefined): number {
+	return engine === undefined
+		? 0
+		: engine.rules.length +
+				engine.patterns.length +
+				engine.knowledgeSources.length;
+}
+
 function json(status: number, body: unknown): Response {
 	return new Response(JSON.stringify(body), {
 		status,
@@ -20,7 +35,7 @@ export function fakeEnginesServer(engines: FakeEngines): FetchFn {
 				return json(200, {
 					engines: [...engines.keys()].sort().map((name) => ({
 						name,
-						componentCount: engines.get(name)?.length ?? 0,
+						componentCount: size(engines.get(name)),
 					})),
 				});
 			}
@@ -29,16 +44,16 @@ export function fakeEnginesServer(engines: FakeEngines): FetchFn {
 					error: `an engine named ${body.name} already exists`,
 				});
 			}
-			engines.set(body.name, []);
-			return json(201, { engine: { name: body.name, components: [] } });
+			engines.set(body.name, EMPTY);
+			return json(201, { engine: { name: body.name, ...EMPTY } });
 		}
 		const name = decodeURIComponent(segment);
-		const components = engines.get(name);
-		if (components === undefined) {
+		const engine = engines.get(name);
+		if (engine === undefined) {
 			return json(404, { error: `no engine named ${name}` });
 		}
 		if (init.method === "GET") {
-			return json(200, { engine: { name, components } });
+			return json(200, { engine: { name, ...engine } });
 		}
 		if (init.method === "DELETE") {
 			engines.delete(name);
@@ -48,9 +63,13 @@ export function fakeEnginesServer(engines: FakeEngines): FetchFn {
 		if (to !== name && engines.has(to)) {
 			return json(409, { error: `an engine named ${to} already exists` });
 		}
-		const next: Engine = body.components ?? components;
+		const next: Engine = {
+			rules: body.rules ?? engine.rules,
+			patterns: body.patterns ?? engine.patterns,
+			knowledgeSources: body.knowledgeSources ?? engine.knowledgeSources,
+		};
 		engines.delete(name);
 		engines.set(to, next);
-		return json(200, { engine: { name: to, components: next } });
+		return json(200, { engine: { name: to, ...next } });
 	};
 }

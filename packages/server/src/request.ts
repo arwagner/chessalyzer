@@ -80,16 +80,26 @@ export function parseEngineBody(text: string): BodyResult<string> {
 
 export type EngineEdit = {
 	readonly name?: string;
-	readonly components?: Engine;
+	readonly engine?: Engine;
 };
 
-/** What to change about an engine: its name, its components, or both; at least one. */
-export function parseEngineEdit(text: string): BodyResult<EngineEdit> {
+const ENGINE_PARTS = ["rules", "patterns", "knowledgeSources"] as const;
+
+/**
+ * What to change about an engine: its name, and any of its rules, patterns and knowledge sources; at least
+ * one. The parts given replace the ones `current` has, and the engine they make together must read, so a
+ * rule cannot be left naming a knowledge source that is gone.
+ */
+export function parseEngineEdit(
+	text: string,
+	current: Engine,
+): BodyResult<EngineEdit> {
 	const body = jsonObject(text);
 	if (!body.ok) return body;
-	const { name, components } = body.value;
-	if (name === undefined && components === undefined) {
-		return failBody("give a name, components, or both");
+	const { name } = body.value;
+	const parts = ENGINE_PARTS.filter((p) => body.value[p] !== undefined);
+	if (name === undefined && parts.length === 0) {
+		return failBody("give a name, rules, patterns or knowledge sources");
 	}
 	let edit: EngineEdit = {};
 	if (name !== undefined) {
@@ -97,10 +107,16 @@ export function parseEngineEdit(text: string): BodyResult<EngineEdit> {
 		if (!read.ok) return read;
 		edit = { name: read.value };
 	}
-	if (components !== undefined) {
-		const read = parseEngine(components);
+	if (parts.length > 0) {
+		const merged: Record<string, unknown> = {
+			rules: current.rules,
+			patterns: current.patterns,
+			knowledgeSources: current.knowledgeSources,
+		};
+		for (const p of parts) merged[p] = body.value[p];
+		const read = parseEngine(merged);
 		if (!read.ok) return failBody(read.error);
-		edit = { ...edit, components: read.engine };
+		edit = { ...edit, engine: read.engine };
 	}
 	return { ok: true, value: edit };
 }

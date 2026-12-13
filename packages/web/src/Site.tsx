@@ -5,6 +5,7 @@ import { EnginesPage } from "./EnginesPage.tsx";
 import { ExemplarPage } from "./ExemplarPage.tsx";
 import type { FetchFn } from "./http.ts";
 import { Link, type Navigation, NavigationContext } from "./navigation.tsx";
+import { PatternPage } from "./PatternPage.tsx";
 import {
 	ENGINES_HREF,
 	parseRoute,
@@ -39,6 +40,13 @@ export function Site({ fetchFn, navigation, confirm }: SiteProps) {
 					name={route.name}
 					fetchFn={fetchFn}
 					confirm={confirm}
+				/>
+			) : route.page === "pattern" ? (
+				<PatternPage
+					key={href}
+					engine={route.engine}
+					name={route.name}
+					fetchFn={fetchFn}
 				/>
 			) : route.page === "suites" ? (
 				<SuitesPage fetchFn={fetchFn} confirm={confirm} />
@@ -99,7 +107,9 @@ function Masthead({ route }: { readonly route: Route }) {
 					<Link
 						href={ENGINES_HREF}
 						aria-current={current(
-							route.page === "engines" || route.page === "engine",
+							route.page === "engines" ||
+								route.page === "engine" ||
+								route.page === "pattern",
 						)}
 					>
 						Engines

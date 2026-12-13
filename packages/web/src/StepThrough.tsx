@@ -4,6 +4,7 @@ import {
 	checkPasses,
 	createStepper,
 	type Engine,
+	findNode,
 	MAX_ITERATIONS,
 	parsePosition,
 	type Stepper,
@@ -22,6 +23,7 @@ import {
 	selectNode,
 	toggleNode,
 } from "./iterationTree.ts";
+import { NodeDetails } from "./NodeDetails.tsx";
 import { iterationText } from "./replayText.ts";
 import {
 	type Exemplar,
@@ -144,6 +146,8 @@ export function StepThrough({
 	}
 
 	const state = session && stateAfter(session.analysis, session.view);
+	const selectedNode =
+		session && state ? findNode(state.root, session.selected) : undefined;
 	const done =
 		session?.analysis.finished &&
 		session.view === session.analysis.iterations.length;
@@ -267,6 +271,12 @@ export function StepThrough({
 										);
 									})}
 								</ul>
+							)}
+							{selectedNode !== undefined && (
+								<NodeDetails
+									node={selectedNode}
+									iteration={session.analysis.iterations[session.view - 1]}
+								/>
 							)}
 							<IterationTree
 								root={state.root}

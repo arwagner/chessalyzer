@@ -46,7 +46,9 @@ Leave `HOST` unset for `npm run dev`: the server would bind it, but the proxy al
 `root`, the tree as the last iteration left it; `iterations`, each `{ node, rule, changes }` (the node the rules
 were tried on, the index of the rule that matched or `null`, and what it changed), so the tree can be rebuilt
 step by step; `finished`, false when the budget ran out; `chosenMove` and `evaluation`, each `null` until a rule
-sets it; and `components`, the engine's rules as they ran. The server measures budgets on the real clock, so
+sets it, an evaluation being `{ lower, upper }` in centipawns (equal when exact, ±1000000 for an end not yet
+bounded); and `engine`, the engine's rules, patterns and knowledge sources as they ran. A node carries its
+`assertions`, the `plans` proposed there, the plan it is `following` and the `knowledgeSources` run there. The server measures budgets on the real clock, so
 an engine may get further on a faster or quieter machine. An unknown engine or a bad body is a 400 with
 `{ "error": "..." }`, other methods are a 405. `/api/search` is the route under its old name, kept while the
 deploy's health checks still call it; it ignores the `algorithm` they send and analyzes with no rules.
@@ -56,15 +58,20 @@ Suites and engines are kept in SQLite (Node's built-in `node:sqlite`) at `CHESSA
 `data/chessalyzer.sqlite` relative to where the server starts (so `packages/server/data/` under `npm run dev`;
 `data/` is gitignored). The image sets it to `/data/chessalyzer.sqlite`; mount a volume on `/data` to keep it.
 
-- `GET /api/engines` lists `{ engines: [{ name, componentCount }] }`, by name. A new database starts with one,
-  `minimax`, to start from; once deleted it is not given back.
+- `GET /api/engines` lists `{ engines: [{ name, componentCount }] }`, by name. A database is given each starter
+  engine once, to start from: `minimax`, and `paradise`, a pattern-based engine after PARADISE (Wilkins, 1979);
+  one deleted is not given back. A database from before `paradise` existed gets it when the server next opens it.
 - `POST /api/engines` with `{ name }` creates an engine with no components (201, `{ engine }`). Names follow
   the suite name rules; at most 100 engines.
-- `GET /api/engines/:name` gives `{ engine: { name, components } }`. A component is a rule,
+- `GET /api/engines/:name` gives `{ engine: { name, rules, patterns, knowledgeSources } }`. A rule is
   `{ kind: "rule", prerequisites: [...], actions: [...] }`, each part `{ kind }` from core's vocabulary
-  (`PREREQUISITE_KINDS`, `ACTION_KINDS`), with `depth` (0 to 20) or `side` (`"w"`, `"b"`) where it takes one.
-  `PATCH` with `{ name?, components? }` (at least one) renames it or replaces its components, and gives it
-  back; `DELETE` deletes it (204). At most 100 components, and 1 to 10 of each part per rule.
+  (`PREREQUISITE_KINDS`, `ACTION_KINDS`), with `depth` (0 to 20), `side` (`"w"`, `"b"`), `knowledgeSource` or
+  `claim` where it takes one. A pattern is `{ name, variables, relations, assertions, plan }` and a knowledge
+  source `{ name, parameters, patterns }` (core's `pattern.ts` has the shapes, `patternParse.ts` the limits).
+  `PATCH` with `{ name?, rules?, patterns?, knowledgeSources? }` (at least one) renames it or replaces the parts
+  given, and gives it back; the engine they make must read, so nothing is left naming a pattern or knowledge
+  source that is gone. `DELETE` deletes it (204). At most 100 rules, and 1 to 10 of each part per rule. Engines
+  kept as a bare list of rules, from before patterns, are still read.
 - `GET /api/suites` lists `{ suites: [{ name, exemplarCount }] }`, by name.
 - `POST /api/suites` with `{ name }` creates a suite (201). Names are trimmed, 1 to 80 characters, and unique
   (409 otherwise); at most 100 suites.
@@ -98,10 +105,14 @@ There are no accounts: anyone who can reach the server can add suites and exempl
 and then `npm run dev -w @chessalyzer/web`, which serves the UI on <http://localhost:5173> and forwards `/api`
 to `127.0.0.1:3001`.
 
-The UI has six pages: the workspace at `/` (`/?fen=<FEN>` opens it on that position), where an analysis can be
+The UI has seven pages: the workspace at `/` (`/?fen=<FEN>` opens it on that position), where an analysis can be
 stepped through iteration by iteration; all engines at `/engines`; one engine at `/engines/<name>`, whose rules
-are edited, reordered (by dragging or the arrows) and saved as they change, which steps through the engine
-on a position one iteration at a time in the browser (core's `createStepper`, the same loop `analyze` runs,
+are edited, reordered (by dragging or the arrows) and saved as they change, whose knowledge sources are edited
+in place and previewed on a position, and whose patterns are listed, added (blank or a copy of a named one) and
+deleted (refused while something uses them); one pattern at `/engines/<name>/patterns/<pattern>`, edited beside
+a board that shows every way it matches, the picked match's pieces and squares marked; an engine page which steps through the engine
+on a position one iteration at a time in the browser, showing the plans, assertions and knowledge source
+matches at the node picked (core's `createStepper`, the same loop `analyze` runs,
 with no budget; the rules are locked meanwhile), and which runs the engine over the suites picked, one
 exemplar at a time, showing each exemplar's checks passed (core's `checkPasses`; an unfinished analysis
 fails them all) and visited nodes. Results are not kept; all suites at

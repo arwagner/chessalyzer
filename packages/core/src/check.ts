@@ -143,8 +143,8 @@ function fail(error: string): { ok: false; error: string } {
 /**
  * Whether an analysis, as far as it has got, has what the check requires: a variation's moves from the root,
  * none of their nodes pruned (it may go on past them); the chosen move; or, at the node a variation reaches,
- * an evaluation within the bound or a mate evaluation for the side. An evaluation is taken at face value, even
- * where the engine only established a bound on it. An analysis the budget ran out on fails every check, so a
+ * an evaluation within the bound or a mate evaluation for the side. Only what the engine has shown counts: at
+ * least reads the lower bound, at most the upper, and a mate for White the lower, for Black the upper. An analysis the budget ran out on fails every check, so a
  * caller with a finished flag checks that first.
  */
 export function checkPasses(
@@ -157,11 +157,15 @@ export function checkPasses(
 	if (check.kind === "variation") return true;
 	const { evaluation } = node;
 	if (evaluation === null) return false;
-	if (check.kind === "mate") return mateFor(evaluation) === check.side;
+	if (check.kind === "mate") {
+		return check.side === "w"
+			? mateFor(evaluation.lower) === "w"
+			: mateFor(evaluation.upper) === "b";
+	}
 	// Bounds stop short of mate evaluations, so a mate is beyond every bound without a case of its own.
 	return check.bound === "at-least"
-		? evaluation >= check.centipawns
-		: evaluation <= check.centipawns;
+		? evaluation.lower >= check.centipawns
+		: evaluation.upper <= check.centipawns;
 }
 
 /** The node the moves reach from the root, or null when one is missing or was pruned. */

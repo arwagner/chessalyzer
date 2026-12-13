@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import {
 	type Clock,
 	analyze as coreAnalyze,
+	type Engine,
 	parseCheck,
 } from "@chessalyzer/core";
 import { type EngineStore, MAX_ENGINES, type NamedEngine } from "./engines.ts";
@@ -470,17 +471,19 @@ async function handleAnalyze(
 		sendJson(res, 400, { error: `no engine named ${engine}` });
 		return;
 	}
-	const components = found?.components ?? [];
-	const analysis = (deps.analyze ?? coreAnalyze)(
-		position,
-		components,
-		budgetMs,
-		{
-			clock: deps.clock,
-		},
-	);
-	// With the components it ran, since an iteration names its rule by place and the engine may change after.
-	sendJson(res, 200, { ...analysis, components });
+	const ran: Engine =
+		found === null
+			? { rules: [], patterns: [], knowledgeSources: [] }
+			: {
+					rules: found.rules,
+					patterns: found.patterns,
+					knowledgeSources: found.knowledgeSources,
+				};
+	const analysis = (deps.analyze ?? coreAnalyze)(position, ran, budgetMs, {
+		clock: deps.clock,
+	});
+	// With the engine it ran, since an iteration names its rule by place and the engine may change after.
+	sendJson(res, 200, { ...analysis, engine: ran });
 }
 
 async function handleCreateEngine(
@@ -495,7 +498,14 @@ async function handleCreateEngine(
 	}
 	const created = engines.create(name.value);
 	if (created.ok) {
-		sendJson(res, 201, { engine: { name: name.value, components: [] } });
+		sendJson(res, 201, {
+			engine: {
+				name: name.value,
+				rules: [],
+				patterns: [],
+				knowledgeSources: [],
+			},
+		});
 	} else if (created.reason === "exists") {
 		sendJson(res, 409, {
 			error: `an engine named ${name.value} already exists`,
@@ -526,7 +536,12 @@ async function handleEditEngine(
 	engines: EngineStore,
 	name: string,
 ): Promise<void> {
-	const change = parseEngineEdit(await readBody(req));
+	const current = engines.get(name);
+	if (current === undefined) {
+		sendJson(res, 404, { error: `no engine named ${name}` });
+		return;
+	}
+	const change = parseEngineEdit(await readBody(req), current);
 	if (!change.ok) {
 		sendJson(res, 400, { error: change.error });
 		return;
@@ -549,7 +564,12 @@ async function handleEditEngine(
 }
 
 function engineJson(engine: NamedEngine) {
-	return { name: engine.name, components: engine.components };
+	return {
+		name: engine.name,
+		rules: engine.rules,
+		patterns: engine.patterns,
+		knowledgeSources: engine.knowledgeSources,
+	};
 }
 
 async function readBody(req: IncomingMessage): Promise<string> {

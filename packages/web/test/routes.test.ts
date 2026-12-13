@@ -4,6 +4,7 @@ import {
 	engineHref,
 	exemplarHref,
 	parseRoute,
+	patternHref,
 	SUITES_HREF,
 	suiteHref,
 	workspaceHref,
@@ -50,6 +51,20 @@ describe("parseRoute", () => {
 		expect(engineHref("a b")).toBe("/engines/a%20b");
 		expect(parseRoute("/engines/a/b")).toEqual({ page: "not-found" });
 		expect(parseRoute("/engines/%E0%A4%A")).toEqual({ page: "not-found" });
+	});
+
+	test("/engines/:name/patterns/:pattern is one of its patterns, both names decoded", () => {
+		expect(patternHref("a/b", "en prise")).toBe(
+			"/engines/a%2Fb/patterns/en%20prise",
+		);
+		expect(parseRoute(patternHref("a/b", "en prise"))).toEqual({
+			page: "pattern",
+			engine: "a/b",
+			name: "en prise",
+		});
+		expect(parseRoute("/engines/a/patterns/%E0%A4%A")).toEqual({
+			page: "not-found",
+		});
 	});
 
 	test("anything else is not found, including a malformed suite name", () => {

@@ -23,10 +23,11 @@ import { memoryNavigation } from "./memoryNavigation.ts";
 afterEach(cleanup);
 
 const MATE_IN_ONE = "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1";
+const EMPTY: Engine = { rules: [], patterns: [], knowledgeSources: [] };
 
 const ENGINES = [
 	{ name: "ab", componentCount: 0 },
-	{ name: "minimax", componentCount: MINIMAX.length },
+	{ name: "minimax", componentCount: MINIMAX.rules.length },
 ];
 
 function analyzed(fen: string, engine: Engine = MINIMAX): Analysis {
@@ -45,7 +46,7 @@ function json(status: number, body: unknown): Response {
 /** Lists `engines`, no suites, and answers an analysis with `analysis`, recording each analysis request. */
 function server(
 	analysis: (body: Record<string, unknown>) => Response = (body) =>
-		json(200, { ...analyzed(String(body.fen)), components: MINIMAX }),
+		json(200, { ...analyzed(String(body.fen)), engine: MINIMAX }),
 	engines: readonly unknown[] = ENGINES,
 ): { fetchFn: FetchFn; bodies: unknown[] } {
 	const bodies: unknown[] = [];
@@ -221,9 +222,9 @@ describe("App", () => {
 		await submitAnalysis(
 			server(() =>
 				json(200, {
-					...analyzed(MATE_IN_ONE, []),
+					...analyzed(MATE_IN_ONE, EMPTY),
 					finished: false,
-					components: [],
+					engine: EMPTY,
 				}),
 			).fetchFn,
 		);

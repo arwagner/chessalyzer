@@ -3,6 +3,7 @@ import {
 	analyze,
 	type Clock,
 	MINIMAX,
+	PARADISE,
 	parsePosition,
 } from "@chessalyzer/core";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -68,7 +69,7 @@ describe("QUERY /api/analyze", () => {
 		const direct = analyze(parsed.position, MINIMAX, 5000, {
 			clock: ticking(),
 		});
-		expect(body).toEqual({ ...direct, components: MINIMAX });
+		expect(body).toEqual({ ...direct, engine: MINIMAX });
 	});
 
 	test("an engine that is not there is a 400", async () => {
@@ -645,13 +646,19 @@ const RULE = {
 	prerequisites: [{ kind: "is-root" }],
 	actions: [{ kind: "expand" }],
 };
+const EMPTY = { rules: [], patterns: [], knowledgeSources: [] };
 
 describe("engines", () => {
-	test("GET /api/engines lists minimax at first, with its component count", async () => {
+	test("GET /api/engines lists the starter engines at first, with their component counts", async () => {
 		const response = await send("GET", "/api/engines");
 		expect(response.status).toBe(200);
+		const size = (e: typeof MINIMAX) =>
+			e.rules.length + e.patterns.length + e.knowledgeSources.length;
 		expect(await response.json()).toEqual({
-			engines: [{ name: "minimax", componentCount: MINIMAX.length }],
+			engines: [
+				{ name: "minimax", componentCount: size(MINIMAX) },
+				{ name: "paradise", componentCount: size(PARADISE) },
+			],
 		});
 	});
 
@@ -659,7 +666,7 @@ describe("engines", () => {
 		const response = await send("POST", "/api/engines", { name: " ab " });
 		expect(response.status).toBe(201);
 		expect(await response.json()).toEqual({
-			engine: { name: "ab", components: [] },
+			engine: { name: "ab", ...EMPTY },
 		});
 		const again = await send("POST", "/api/engines", { name: "ab" });
 		expect(again.status).toBe(409);
@@ -669,33 +676,33 @@ describe("engines", () => {
 	});
 
 	test(`creating an engine past ${MAX_ENGINES} is a 400`, async () => {
-		for (let i = 1; i < MAX_ENGINES; i++) {
+		for (let i = 2; i < MAX_ENGINES; i++) {
 			await send("POST", "/api/engines", { name: `e${i}` });
 		}
 		const response = await send("POST", "/api/engines", { name: "more" });
 		expect(response.status).toBe(400);
 	});
 
-	test("GET /api/engines/:name gives back its components", async () => {
+	test("GET /api/engines/:name gives back its rules, patterns and knowledge sources", async () => {
 		const response = await send("GET", "/api/engines/minimax");
 		expect(await response.json()).toEqual({
-			engine: { name: "minimax", components: MINIMAX },
+			engine: { name: "minimax", ...MINIMAX },
 		});
 		expect((await send("GET", "/api/engines/nope")).status).toBe(404);
 	});
 
-	test("PATCH /api/engines/:name sets its components and renames it", async () => {
+	test("PATCH /api/engines/:name sets the parts it is given and renames it", async () => {
 		await send("POST", "/api/engines", { name: "ab" });
 		const set = await send("PATCH", "/api/engines/ab", {
-			components: [RULE],
+			rules: [RULE],
 		});
 		expect(set.status).toBe(200);
 		expect(await set.json()).toEqual({
-			engine: { name: "ab", components: [RULE] },
+			engine: { name: "ab", ...EMPTY, rules: [RULE] },
 		});
 		const renamed = await send("PATCH", "/api/engines/ab", { name: "ab2" });
 		expect(await renamed.json()).toEqual({
-			engine: { name: "ab2", components: [RULE] },
+			engine: { name: "ab2", ...EMPTY, rules: [RULE] },
 		});
 		expect((await send("GET", "/api/engines/ab")).status).toBe(404);
 	});
@@ -703,19 +710,28 @@ describe("engines", () => {
 	test("PATCH refuses bad components, a taken name, an empty change, and a missing engine", async () => {
 		await send("POST", "/api/engines", { name: "ab" });
 		const bad = await send("PATCH", "/api/engines/ab", {
-			components: [{ ...RULE, actions: [] }],
+			rules: [{ ...RULE, actions: [] }],
 		});
 		expect(bad.status).toBe(400);
-		expect(await errorOf(bad)).toMatch(/component 1/);
+		expect(await errorOf(bad)).toMatch(/rule 1/);
 		const taken = await send("PATCH", "/api/engines/ab", { name: "minimax" });
 		expect(taken.status).toBe(409);
 		expect((await send("PATCH", "/api/engines/ab", {})).status).toBe(400);
 		expect(
-			(await send("PATCH", "/api/engines/nope", { components: [] })).status,
+			(await send("PATCH", "/api/engines/nope", { rules: [] })).status,
 		).toBe(404);
 	});
 
+	test("PATCH refuses to leave a rule naming a knowledge source that is gone", async () => {
+		const gone = await send("PATCH", "/api/engines/paradise", {
+			knowledgeSources: [],
+		});
+		expect(gone.status).toBe(400);
+		expect(await errorOf(gone)).toMatch(/no knowledge source is named/);
+	});
+
 	test("DELETE /api/engines/:name deletes it", async () => {
+		expect((await send("DELETE", "/api/engines/paradise")).status).toBe(204);
 		expect((await send("DELETE", "/api/engines/minimax")).status).toBe(204);
 		expect(await (await send("GET", "/api/engines")).json()).toEqual({
 			engines: [],
@@ -724,7 +740,7 @@ describe("engines", () => {
 	});
 
 	test("an edited engine analyzes with its new components", async () => {
-		await send("PATCH", "/api/engines/minimax", { components: [RULE] });
+		await send("PATCH", "/api/engines/minimax", { rules: [RULE] });
 		const body = (await (
 			await query({ fen: START, engine: "minimax", budgetMs: 5000 })
 		).json()) as Analysis;

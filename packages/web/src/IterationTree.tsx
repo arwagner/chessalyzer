@@ -1,4 +1,5 @@
 import type { Node } from "@chessalyzer/core";
+import { evaluationText } from "./evaluationText.ts";
 import { type Expanded, type Marks, visibleRows } from "./iterationTree.ts";
 
 export type IterationTreeProps = {
@@ -61,7 +62,7 @@ export function IterationTree({
 						{row.chosen && <span className="chosen-label">Chosen</span>}
 						{row.current && <span className="current-label">Current</span>}
 						<span className="node-evaluation">
-							{row.evaluation === null ? "–" : `${row.evaluation} cp`}
+							{evaluationText(row.evaluation)}
 						</span>
 					</li>
 				);

@@ -1,4 +1,9 @@
-import { findNode, type Node, type Position } from "@chessalyzer/core";
+import {
+	type Evaluation,
+	findNode,
+	type Node,
+	type Position,
+} from "@chessalyzer/core";
 
 /**
  * The ids of the nodes whose children are shown. Kept apart from the tree so stepping through iterations
@@ -20,7 +25,7 @@ export type TreeRow = {
 	/** The node's ply, which the view indents by. Not its depth, which counts plies left to look ahead. */
 	readonly ply: number;
 	readonly move: string | null;
-	readonly evaluation: number | null;
+	readonly evaluation: Evaluation | null;
 	/** The root's child the chosen move leads to. */
 	readonly chosen: boolean;
 	readonly current: boolean;

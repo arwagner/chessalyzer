@@ -40,7 +40,12 @@ describe("engines client", () => {
 	});
 
 	test("creates an engine by name", async () => {
-		const engine = { name: "ab", components: [] };
+		const engine = {
+			name: "ab",
+			rules: [],
+			patterns: [],
+			knowledgeSources: [],
+		};
 		const { fetchFn, calls } = stub(201, { engine });
 		expect(await createEngine("ab", fetchFn)).toEqual({
 			ok: true,
@@ -54,7 +59,7 @@ describe("engines client", () => {
 	});
 
 	test("gets an engine, its name escaped in the path", async () => {
-		const engine = { name: "a/b", components: MINIMAX };
+		const engine = { name: "a/b", ...MINIMAX };
 		const { fetchFn, calls } = stub(200, { engine });
 		expect(await getEngine("a/b", fetchFn)).toEqual({
 			ok: true,
@@ -64,15 +69,15 @@ describe("engines client", () => {
 	});
 
 	test("PATCHes a change and gives back the engine", async () => {
-		const engine = { name: "ab2", components: MINIMAX };
+		const engine = { name: "ab2", ...MINIMAX };
 		const { fetchFn, calls } = stub(200, { engine });
 		expect(
-			await editEngine("ab", { name: "ab2", components: MINIMAX }, fetchFn),
+			await editEngine("ab", { name: "ab2", rules: MINIMAX.rules }, fetchFn),
 		).toEqual({ ok: true, value: engine });
 		expect(calls[0]).toEqual({
 			url: "/api/engines/ab",
 			method: "PATCH",
-			body: { name: "ab2", components: MINIMAX },
+			body: { name: "ab2", rules: MINIMAX.rules },
 		});
 	});
 

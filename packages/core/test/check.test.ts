@@ -1,7 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { Node } from "../src/analysis.ts";
 import { checkKey, checkPasses, parseCheck } from "../src/check.ts";
-import { MATE_EVALUATION } from "../src/evaluate.ts";
+import {
+	EVALUATION_BOUND,
+	type Evaluation,
+	exact,
+	MATE_EVALUATION,
+} from "../src/evaluate.ts";
 import { parsed, START } from "./fixtures.ts";
 
 const BACK_RANK = parsed("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1");
@@ -211,6 +216,10 @@ describe("checkPasses", () => {
 		evaluation: null,
 		pruned,
 		children: [],
+		assertions: [],
+		plans: [],
+		following: null,
+		knowledgeSources: [],
 	});
 	const root: Node = {
 		...leaf(0, "", false),
@@ -262,15 +271,27 @@ describe("checkPasses", () => {
 		const evaluated = (
 			id: number,
 			move: string | null,
-			evaluation: number | null,
+			evaluation: number | Evaluation | null,
 			children: Node[] = [],
-		): Node => ({ ...leaf(id, move ?? ""), move, evaluation, children });
+		): Node => ({
+			...leaf(id, move ?? ""),
+			move,
+			evaluation:
+				typeof evaluation === "number" ? exact(evaluation) : evaluation,
+			children,
+		});
 		const tree = {
 			root: evaluated(0, null, 300, [
 				evaluated(1, "e4", 300, [
 					evaluated(2, "e5", MATE_EVALUATION - 3),
 					evaluated(3, "c5", -MATE_EVALUATION + 5),
 					evaluated(4, "d5", null),
+					evaluated(6, "Nf6", { lower: -100, upper: 200 }),
+					evaluated(7, "d6", {
+						lower: MATE_EVALUATION - 9,
+						upper: EVALUATION_BOUND,
+					}),
+					evaluated(8, "g6", { lower: -EVALUATION_BOUND, upper: 0 }),
 				]),
 				{ ...evaluated(5, "d4", null), pruned: true },
 			]),
@@ -294,6 +315,19 @@ describe("checkPasses", () => {
 			expect(atLeast([], 301)).toBe(false);
 			expect(atMost(["e4"], 300)).toBe(true);
 			expect(atMost(["e4"], 299)).toBe(false);
+		});
+
+		test("at least reads the lower bound and at most the upper: only what the engine has shown counts", () => {
+			expect(atLeast(["e4", "Nf6"], -100)).toBe(true);
+			expect(atLeast(["e4", "Nf6"], 0)).toBe(false);
+			expect(atMost(["e4", "Nf6"], 200)).toBe(true);
+			expect(atMost(["e4", "Nf6"], 100)).toBe(false);
+		});
+
+		test("a mate for White reads the lower bound, a mate for Black the upper", () => {
+			expect(mate(["e4", "d6"], "w")).toBe(true);
+			expect(mate(["e4", "g6"], "b")).toBe(false);
+			expect(mate(["e4", "g6"], "w")).toBe(false);
 		});
 
 		test("a mate evaluation is beyond every bound", () => {

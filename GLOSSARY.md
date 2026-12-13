@@ -26,13 +26,19 @@ _Avoid_: result, outcome, game over
 ## Evaluation
 
 **Evaluation**:
-How good a position is: an integer in centipawns, from White's point of view (positive is good for White).
-A position's evaluation comes either from the position alone (static evaluation) or from its children's
-evaluations.
-_Avoid_: score, value
+How good a node's position is, as far as the analysis knows: a range from a lower bound to an upper bound,
+in centipawns, from White's point of view (positive is good for White). The lower bound is what the
+analysis has shown the position is at least worth, the upper bound what it might still be worth. Where both
+are the same, the evaluation is exact. A node's evaluation comes from its position alone (static evaluation,
+always exact), from its children's evaluations, or from analysis actions that set a bound.
+_Avoid_: score, value, value range
+
+**Lower bound**, **Upper bound**:
+The two ends of an evaluation.
+_Avoid_: alpha, beta (those are a window's), optimistic value, pessimistic value
 
 **Static evaluation**:
-The evaluation of a position from the position alone, without looking at its children. Material-only for now.
+The exact evaluation of a position from the position alone, without looking at its children. Material-only for now.
 _Avoid_: eval, heuristic
 
 **Mate evaluation**:
@@ -51,14 +57,16 @@ _Avoid_: user, builder, researcher
 ## Engines and analyzing
 
 **Engine**:
-An ordered list of components that an editor builds, then uses to analyze positions, to study how it behaves.
-Engines differ by which components they list, and in what order. Every engine analyzes the same way: it
-tries its rules on the current node, again and again, until none matches. An editor may change an engine's components; it
+The components an editor builds, then uses to analyze positions, to study how it behaves: its rules in
+order, and the patterns and knowledge sources its rules use. Engines differ by which components they have,
+and by the order of their rules. Every engine analyzes the same way: it tries its rules on the current node,
+again and again, until none matches. An editor may change an engine's components; it
 stays the same engine, and earlier analyses by it are not kept in step.
 _Avoid_: bot, AI, player, algorithm
 
 **Component**:
-One entry in an engine's list. For now every component is a rule; other kinds may come later.
+One entry in an engine's list: a rule, a pattern or a knowledge source. Components belong to their engine;
+two engines never share one, so changing one engine never changes another.
 _Avoid_: module, plugin, feature
 
 **Rule**:
@@ -66,6 +74,70 @@ A component made of one or more prerequisites and one or more analysis actions: 
 match the current node, its analysis actions change the analysis. Where several rules match, the first in
 the engine's list wins and the rest do nothing. When no rule matches, the analysis is done.
 _Avoid_: heuristic, strategy, step
+
+**Pattern**:
+A component that matches relationships between pieces and squares in a node's position, such as a piece
+attacked more often than it is defended, and makes assertions about what it matched, and may propose a
+plan for each match. It is made of pattern
+variables and board relations over them, every one of which must hold, or must not where it is negated.
+Patterns are not tried on the current node the way rules are: they run only as part of a knowledge source.
+_Avoid_: template, matcher, production
+
+**Pattern variable**:
+A named placeholder in a pattern that stands for a piece or a square, limited to its domain. Each match of
+the pattern gives every pattern variable one value.
+_Avoid_: binding, slot, parameter
+
+**Domain**:
+What a pattern variable may stand for: for example, any piece of the side to move, any piece of the other
+side, the other side's king, or any square.
+_Avoid_: type, range
+
+**Board relation**:
+One fact about pieces and squares in a position that a pattern requires, over its pattern variables, drawn
+from a fixed vocabulary: for example, that a piece attacks a square, that a square is safe for a piece, or
+that a capture wins at least some material.
+_Avoid_: primitive, condition, predicate, clause
+
+**Named pattern**:
+A pattern chessalyzer comes with, such as en prise or pin, that an editor can add to an engine. The engine
+gets its own copy, which the editor may then change.
+_Avoid_: built-in pattern, library pattern
+
+**Knowledge source**:
+A named component that groups some of its engine's patterns, run on a node by an analysis action so that all
+of its patterns are matched there together. A pattern may be in several knowledge sources of its engine. A
+knowledge source with parameters is run only by goals, never directly by a rule.
+
+**Parameter**:
+A pattern variable a knowledge source declares, with its domain, that a goal must give a piece or square
+for. While that goal runs the knowledge source, any of its patterns with a pattern variable of that name
+matches only that piece or square.
+_Avoid_: argument, input
+_Avoid_: KS, module, pattern set
+
+**Plan**:
+What a pattern proposes the side to move at a node should try, from one of its matches: a sequence of plan
+steps for that side, with a threat value. The other side's replies come between the steps, and the plan goes
+on whatever they are. A plan fails when its next step cannot be taken. A plan is untried until a rule follows
+it; as it is followed, the nodes it leads to carry the rest of it.
+_Avoid_: strategy, idea, line, variation
+
+**Plan step**:
+One thing a plan has its side do next: a move made from the match's pattern variables, such as the rook to
+d7, or a goal.
+_Avoid_: action, step, plan move
+
+**Goal**:
+A plan step that names one of its engine's knowledge sources and gives each of its parameters a piece or
+square from the match, for example a safe move of the rook to d7. Reaching it runs that knowledge source, whose plans fill it in with
+concrete steps. The goal cannot be taken when that knowledge source proposes no plan.
+_Avoid_: subgoal, target, objective
+
+**Threat value**:
+How much a plan expects to win if it works, in centipawns for the side that would follow it. Plans are
+ranked by it.
+_Avoid_: plan score, priority, gain
 
 **Prerequisite**:
 What a rule matches against one node: something about its position, or about what the analysis holds there
@@ -155,7 +227,8 @@ _Avoid_: target, object
 
 **Window**:
 The alpha/beta bounds at a node, recorded both on entry and on exit. An engine that narrows no window
-records none.
+records none. Not the node's evaluation: a window is what the search passes down, an evaluation is what it
+knows.
 
 **Pruned node**:
 A node skipped after a cutoff. It is present in the analysis so the UI can show it, but it was never
@@ -192,9 +265,10 @@ the analysis includes the variation Bxf7 Kxf7 d4, that it chooses the move Bxf7,
 Bxf7 Kxf7 d4 is at least +300 or at most -100, that the evaluation after Bxf7 Kxf7 Qh5 is a mate evaluation
 for White, or that it asserts the bishop on f3 is bad in a given position. A variation counts as included
 only if none of its nodes was pruned; it may continue past the moves the check names. A check about a node's
-evaluation fails if that node has no evaluation; it takes the evaluation at face value, even where the engine
-only established a bound; a mate evaluation for White is at least any number, and one for Black at most any
-number; and a mate evaluation check ignores how many plies away the mate is. Checks only say what must be
+evaluation fails if that node has no evaluation; one that the evaluation is at least a number reads its
+lower bound, and one that it is at most a number reads its upper bound; a mate evaluation check for White
+reads the lower bound, and for Black the upper bound; a mate evaluation for White is at least any number, and
+one for Black at most any number; and a mate evaluation check ignores how many plies away the mate is. Checks only say what must be
 there, never what must not. A check looks at the analysis as its last iteration left it.
 _Avoid_: test, expectation, criterion
 
